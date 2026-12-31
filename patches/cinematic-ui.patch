@@ -156,10 +156,38 @@ index 6996137..d2cc75b 100644
              }
  
 diff --git a/Sources/Features/Home/HomeView.swift b/Sources/Features/Home/HomeView.swift
-index 656e085..e7b7327 100644
+index 656e085..0fb7038 100644
 --- a/Sources/Features/Home/HomeView.swift
 +++ b/Sources/Features/Home/HomeView.swift
-@@ -149,6 +149,7 @@ struct HomeView: View {
+@@ -1,6 +1,8 @@
+ import SwiftUI
+ 
+ struct HomeView: View {
++    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
++    @AppStorage("nuvio.cinematic.useSavedHomeLayout") private var useSavedHomeLayout = false
+     @Environment(\.nuvioColors) private var colors
+     @Environment(AddonStore.self) private var addons
+     @Environment(LibraryStore.self) private var library
+@@ -137,10 +139,14 @@ struct HomeView: View {
+ 
+     @ViewBuilder
+     private var layout: some View {
+-        switch settings.layout.selectedLayout {
+-        case .modern: ModernHomeContent(model: model)
+-        case .classic: ClassicHomeContent(model: model)
+-        case .grid: GridHomeContent(model: model)
++        if usesCinematicNavigation && !useSavedHomeLayout {
++            ModernHomeContent(model: model)
++        } else {
++            switch settings.layout.selectedLayout {
++            case .modern: ModernHomeContent(model: model)
++            case .classic: ClassicHomeContent(model: model)
++            case .grid: GridHomeContent(model: model)
++            }
+         }
+     }
+ }
+@@ -149,6 +155,7 @@ struct HomeView: View {
  
  /// The rail stack shared by all three home layouts.
  struct HomeRailList: View {
@@ -167,7 +195,7 @@ index 656e085..e7b7327 100644
      @Environment(LibraryStore.self) private var library
      @Environment(CalendarStore.self) private var calendar
      @Environment(SimklAccountStore.self) private var simkl
-@@ -436,7 +437,7 @@ struct HomeRailList: View {
+@@ -436,7 +443,7 @@ struct HomeRailList: View {
          // sidebar pill — the only focusable view while the catalogs load — keeps focus and the
          // panel stays bloomed open, which is not how the app starts on Android.
          .onChange(of: firstCardKey, initial: true) { _, key in
@@ -176,7 +204,7 @@ index 656e085..e7b7327 100644
              didClaimInitialFocus = true
              Task { @MainActor in
                  // The card is not registered with the focus engine on the first runloop pass, so
-@@ -464,6 +465,7 @@ struct HomeRailList: View {
+@@ -464,6 +471,7 @@ struct HomeRailList: View {
  // MARK: - Modern layout (port of ModernHomeContent / ModernHomeHero)
  
  struct ModernHomeContent: View {
@@ -184,7 +212,7 @@ index 656e085..e7b7327 100644
      @Environment(\.nuvioColors) private var colors
      @Environment(AppSettings.self) private var settings
      @Environment(\.shellLeadingInset) private var shellLeadingInset
-@@ -520,6 +522,21 @@ struct ModernHomeContent: View {
+@@ -520,6 +528,21 @@ struct ModernHomeContent: View {
                      )
                  }
  
@@ -194,7 +222,7 @@ index 656e085..e7b7327 100644
 +                    ScrollView(.vertical, showsIndicators: false) {
 +                        VStack(alignment: .leading, spacing: NuvioTheme.spacing.lg) {
 +                            if showsHero {
-+                                ModernHeroInfo(item: model.heroItem)
++                                ModernHeroInfo(item: model.heroItem, showsCinematicActions: true)
 +                                    .frame(minHeight: proxy.size.height * 0.38, alignment: .bottomLeading)
 +                                    .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
 +                            }
@@ -206,7 +234,7 @@ index 656e085..e7b7327 100644
                  VStack(alignment: .leading, spacing: 0) {
                      if showsHero {
                          ModernHeroInfo(item: model.heroItem)
-@@ -538,6 +555,7 @@ struct ModernHomeContent: View {
+@@ -538,6 +561,7 @@ struct ModernHomeContent: View {
                      }
                      .frame(height: rowsHeight)
                  }
@@ -214,23 +242,26 @@ index 656e085..e7b7327 100644
              }
          }
          .ignoresSafeArea()
-@@ -625,6 +643,10 @@ struct ModernHeroGradient: View {
+@@ -625,9 +649,13 @@ struct ModernHeroGradient: View {
  
  /// Port of the hero text column: logo (or title), metadata row, description.
  struct ModernHeroInfo: View {
-+    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
 +    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 +    @Environment(Router.self) private var router
 +    @Environment(LibraryStore.self) private var library
      @Environment(\.nuvioColors) private var colors
      @Environment(AppSettings.self) private var settings
      let item: MetaPreview?
-@@ -671,13 +693,59 @@ struct ModernHeroInfo: View {
++    var showsCinematicActions = false
+     @State private var logoFailed = false
+     @State private var mdbListRatings: MDBListRatings?
+ 
+@@ -671,13 +699,59 @@ struct ModernHeroInfo: View {
                          .multilineTextAlignment(.leading)
                          .frame(maxWidth: dp(520), alignment: .leading)
                  }
 +
-+                if usesCinematicNavigation, settings.layout.selectedLayout == .modern {
++                if showsCinematicActions {
 +                    heroActions(item)
 +                }
              }
@@ -286,7 +317,16 @@ index 656e085..e7b7327 100644
      // MARK: MDBList ratings (`mdblist_show_on_hero`)
  
      /// Upstream's `hasMdbListRatings`: the setting is on and the title has any score. They then
-@@ -715,7 +783,7 @@ struct ModernHeroInfo: View {
+@@ -689,7 +763,7 @@ struct ModernHeroInfo: View {
+     }
+ 
+     private var showsHeroRatings: Bool {
+-        hasHeroRatings && (settings.layout.selectedLayout != .modern
++        hasHeroRatings && ((!showsCinematicActions && settings.layout.selectedLayout != .modern)
+             || settings.layout.homeRatingsVisibility.showsRatings)
+     }
+ 
+@@ -715,7 +789,7 @@ struct ModernHeroInfo: View {
              RemoteImage(url: logo, contentMode: .fit, onFailure: { logoFailed = true }) {
                  Color.clear
              }
@@ -387,7 +427,7 @@ index 04c523f..d8176fa 100644
  }
  
 diff --git a/Sources/Features/Settings/SettingsView.swift b/Sources/Features/Settings/SettingsView.swift
-index dbc9a14..d77bf32 100644
+index dbc9a14..f5f4b9d 100644
 --- a/Sources/Features/Settings/SettingsView.swift
 +++ b/Sources/Features/Settings/SettingsView.swift
 @@ -307,17 +307,21 @@ struct SettingsView: View {
@@ -424,22 +464,100 @@ index dbc9a14..d77bf32 100644
                  sectionContent
              }
              .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
+@@ -648,6 +656,8 @@ private struct ThemeSwatch: View {
+ // MARK: - Layout (port of LayoutSettingsScreen)
+ 
+ struct LayoutSettingsContent: View {
++    @AppStorage("nuvio.cinematic.useLegacySidebar") private var useLegacySidebar = false
++    @AppStorage("nuvio.cinematic.useSavedHomeLayout") private var useSavedHomeLayout = false
+     @Environment(\.nuvioColors) private var colors
+     @Environment(AppSettings.self) private var settings
+     @Environment(Router.self) private var router
+@@ -657,19 +667,26 @@ struct LayoutSettingsContent: View {
+ 
+         VStack(alignment: .leading, spacing: NuvioTheme.components.settings.rowGap) {
+             SettingsCard(title: L10n.text("settings.layout.home_layout", fallback: "Home layout")) {
++                SettingsToggle(
++                    title: "Use saved Home layout",
++                    subtitle: "Off uses the new cinematic Home. On restores your previous layout.",
++                    systemImage: "rectangle.grid.2x2",
++                    isOn: $useSavedHomeLayout
++                )
+                 ForEach(HomeLayout.allCases) { option in
+                     SettingsRow(
+                         title: option.displayName,
+                         subtitle: option.summary,
+                         systemImage: icon(for: option),
+                         trailing: {
+-                            Image(systemName: layout.selectedLayout == option ? "checkmark.circle.fill" : "circle")
++                            Image(systemName: ((useSavedHomeLayout || useLegacySidebar) ? layout.selectedLayout : .modern) == option ? "checkmark.circle.fill" : "circle")
+                                 .font(.system(size: NuvioTheme.sizes.icons.md))
+-                                .foregroundStyle(layout.selectedLayout == option ? colors.secondary : colors.textTertiary)
++                                .foregroundStyle(((useSavedHomeLayout || useLegacySidebar) ? layout.selectedLayout : .modern) == option ? colors.secondary : colors.textTertiary)
+                         },
+                         action: {
+                             layout.selectedLayout = option
+                             layout.hasChosenLayout = true
++                            useSavedHomeLayout = option != .modern
+                         }
+                     )
+                 }
+@@ -702,18 +719,26 @@ struct LayoutSettingsContent: View {
+             }
+ 
+             SettingsCard(title: L10n.text("settings.section.sidebar", fallback: "Sidebar")) {
+-                SettingsToggle(title: L10n.text("settings.layout.modern_sidebar", fallback: "Modern sidebar"), systemImage: "sidebar.leading", isOn: $layout.modernSidebarEnabled)
+-                SettingsOptionRow(
+-                    title: L10n.text("settings.layout.glass_blur", fallback: "Modern Sidebar Blur"),
+-                    subtitle: layout.modernSidebarGlass.summary,
+-                    selection: $layout.modernSidebarGlass
+-                )
+-                SettingsOptionRow(
+-                    title: L10n.text("settings.layout.sidebar_when_closed", fallback: "Sidebar when closed"),
+-                    subtitle: L10n.text("settings.layout.sidebar_when_closed_subtitle", fallback: "Hidden: full-width content, move left from the edge to open the menu"),
+-                    selection: $layout.sidebarCollapsedStyle
++                SettingsToggle(
++                    title: "Use legacy sidebar",
++                    subtitle: "Off uses the new top navigation. On restores your previous sidebar.",
++                    systemImage: "sidebar.leading",
++                    isOn: $useLegacySidebar
+                 )
+-                SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
++                if useLegacySidebar {
++                    SettingsToggle(title: L10n.text("settings.layout.modern_sidebar", fallback: "Modern sidebar"), systemImage: "sidebar.leading", isOn: $layout.modernSidebarEnabled)
++                    SettingsOptionRow(
++                        title: L10n.text("settings.layout.glass_blur", fallback: "Modern Sidebar Blur"),
++                        subtitle: layout.modernSidebarGlass.summary,
++                        selection: $layout.modernSidebarGlass
++                    )
++                    SettingsOptionRow(
++                        title: L10n.text("settings.layout.sidebar_when_closed", fallback: "Sidebar when closed"),
++                        subtitle: L10n.text("settings.layout.sidebar_when_closed_subtitle", fallback: "Hidden: full-width content, move left from the edge to open the menu"),
++                        selection: $layout.sidebarCollapsedStyle
++                    )
++                    SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
++                }
+             }
+ 
+             SettingsCard(
 diff --git a/Sources/Features/Shell/CinematicNavigationScaffold.swift b/Sources/Features/Shell/CinematicNavigationScaffold.swift
 new file mode 100644
-index 0000000..49fa49d
+index 0000000..1b38e2d
 --- /dev/null
 +++ b/Sources/Features/Shell/CinematicNavigationScaffold.swift
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,165 @@
 +import SwiftUI
 +
 +/// The modern shell uses a fixed top navigation bar. The existing classic and hidden
 +/// sidebar modes are retained when explicitly selected in Layout settings.
 +struct AdaptiveNavigationScaffold<Content: View>: View {
-+    @Environment(AppSettings.self) private var settings
++    // Do not inherit the Android sidebar flags: existing and synced preferences
++    // must not silently opt this installation out of the new tvOS interface.
++    @AppStorage("nuvio.cinematic.useLegacySidebar") private var useLegacySidebar = false
 +    @ViewBuilder var content: Content
 +
 +    var body: some View {
-+        if settings.layout.modernSidebarEnabled && !settings.layout.sidebarHidden {
++        if !useLegacySidebar {
 +            CinematicNavigationScaffold { content }
 +        } else {
 +            SidebarScaffold { content }
@@ -660,17 +778,34 @@ index 9abf796..292e506 100644
      }
  
 diff --git a/UITests/SidebarNavigationUITests.swift b/UITests/SidebarNavigationUITests.swift
-index 9f8c891..3d121db 100644
+index 9f8c891..f172e8c 100644
 --- a/UITests/SidebarNavigationUITests.swift
 +++ b/UITests/SidebarNavigationUITests.swift
-@@ -92,9 +92,31 @@ final class SidebarNavigationUITests: XCTestCase {
+@@ -10,11 +10,13 @@ final class SidebarNavigationUITests: XCTestCase {
+         continueAfterFailure = false
+     }
+ 
+-    private func launch(tab: String = "settings", modern: Bool, hidden: Bool = false) {
++    private func launch(tab: String = "settings", modern: Bool, hidden: Bool = false, legacy: Bool? = nil) {
+         app = XCUIApplication()
+         app.launchArguments = [
+             "-nuvioUITesting", "-startTab", tab, "-nuvioLibraryHarness",
+             "-settingsSection", "layout",
++            "-nuvio.cinematic.useLegacySidebar", (legacy ?? (!modern || hidden)) ? "YES" : "NO",
++            "-nuvio.cinematic.useSavedHomeLayout", "NO",
+             "-nuvioSetting", "layout.modern_sidebar_enabled=\(modern)",
+             "-nuvioSetting", "layout.sidebar_hidden=\(hidden)",
+             "-nuvioSetting", "app.settings_ui_style=RAIL"
+@@ -92,9 +94,32 @@ final class SidebarNavigationUITests: XCTestCase {
          verifySettingsNavigation()
      }
  
 -    func testModernSidebarHandsFocusToSettings() {
-+    func testTopNavigationHandsFocusToSettings() {
-         launch(modern: true)
+-        launch(modern: true)
 -        verifySettingsNavigation()
++    func testTopNavigationHandsFocusToSettings() {
++        // Old saved/synced sidebar preferences must not suppress the redesigned shell.
++        launch(modern: false, hidden: true, legacy: false)
 +        XCTAssertTrue(app.buttons["settings.section.appearance"].waitForExistence(timeout: 30))
 +        XCTAssertTrue(app.buttons["settings.section.appearance"].isEnabled)
 +        for _ in 0..<12 {
@@ -697,7 +832,7 @@ index 9f8c891..3d121db 100644
      }
  
      func testHiddenSidebarHandsFocusToSettings() {
-@@ -102,22 +124,13 @@ final class SidebarNavigationUITests: XCTestCase {
+@@ -102,22 +127,13 @@ final class SidebarNavigationUITests: XCTestCase {
          verifySettingsNavigation()
      }
  
@@ -718,7 +853,7 @@ index 9f8c891..3d121db 100644
 -        XCTAssertFalse(focusedSidebarButton.exists)
 -        XCTAssertNotEqual(focusedButton.identifier, initial, "Content must remain navigable after closing")
 +    func testTopNavigationDoesNotDisableHomeCards() {
-+        launch(tab: "home", modern: true)
++        launch(tab: "home", modern: false, hidden: true, legacy: false)
 +        let resume = app.buttons["card.continue.harness-resume"]
 +        XCTAssertTrue(resume.waitForExistence(timeout: 45))
 +        XCTAssertTrue(resume.isEnabled)
