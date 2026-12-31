@@ -156,7 +156,7 @@ index 6996137..d2cc75b 100644
              }
  
 diff --git a/Sources/Features/Home/HomeView.swift b/Sources/Features/Home/HomeView.swift
-index 656e085..0fb7038 100644
+index 656e085..5bf6f51 100644
 --- a/Sources/Features/Home/HomeView.swift
 +++ b/Sources/Features/Home/HomeView.swift
 @@ -1,6 +1,8 @@
@@ -242,10 +242,11 @@ index 656e085..0fb7038 100644
              }
          }
          .ignoresSafeArea()
-@@ -625,9 +649,13 @@ struct ModernHeroGradient: View {
+@@ -625,9 +649,14 @@ struct ModernHeroGradient: View {
  
  /// Port of the hero text column: logo (or title), metadata row, description.
  struct ModernHeroInfo: View {
++    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
 +    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 +    @Environment(Router.self) private var router
 +    @Environment(LibraryStore.self) private var library
@@ -256,7 +257,7 @@ index 656e085..0fb7038 100644
      @State private var logoFailed = false
      @State private var mdbListRatings: MDBListRatings?
  
-@@ -671,13 +699,59 @@ struct ModernHeroInfo: View {
+@@ -671,13 +700,59 @@ struct ModernHeroInfo: View {
                          .multilineTextAlignment(.leading)
                          .frame(maxWidth: dp(520), alignment: .leading)
                  }
@@ -317,7 +318,7 @@ index 656e085..0fb7038 100644
      // MARK: MDBList ratings (`mdblist_show_on_hero`)
  
      /// Upstream's `hasMdbListRatings`: the setting is on and the title has any score. They then
-@@ -689,7 +763,7 @@ struct ModernHeroInfo: View {
+@@ -689,7 +764,7 @@ struct ModernHeroInfo: View {
      }
  
      private var showsHeroRatings: Bool {
@@ -326,7 +327,7 @@ index 656e085..0fb7038 100644
              || settings.layout.homeRatingsVisibility.showsRatings)
      }
  
-@@ -715,7 +789,7 @@ struct ModernHeroInfo: View {
+@@ -715,7 +790,7 @@ struct ModernHeroInfo: View {
              RemoteImage(url: logo, contentMode: .fit, onFailure: { logoFailed = true }) {
                  Color.clear
              }
