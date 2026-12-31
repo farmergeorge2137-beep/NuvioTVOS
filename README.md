@@ -9,6 +9,14 @@ Compose source, token for token.
 
 <img src="docs/screenshot-home.png" width="720" alt="Modern home layout">
 
+## Patched tvOS builds from this fork
+
+This fork builds its pinned NuvioTVOS 1.0.89 source with the focus and player patches using Codemagic. Each push to `main` triggers a build; successful builds publish an unsigned tvOS IPA, a patched source archive, and SHA-256 checksums to [this fork's GitHub Releases](https://github.com/farmergeorge2137-beep/NuvioTVOS/releases). Releases are identified by their source commit so previous builds remain available.
+
+Download the IPA from the latest successful release and sign it with your usual tvOS sideloading tool before installing it. A release verifies packaging, not on-device behavior.
+
+The build configuration is in [`codemagic.yaml`](codemagic.yaml). Maintainers must configure the Codemagic repository webhook and the encrypted `GH_TOKEN` variable in the `github_releases` environment group, with repository Contents read/write permission. GitHub Actions remains available as a manual fallback.
+
 ## Install from a sideloading source
 
 FlareStore, SideStore and other clients that understand the standard AltStore source format can
