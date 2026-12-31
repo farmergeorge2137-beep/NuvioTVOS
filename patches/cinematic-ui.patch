@@ -428,7 +428,7 @@ index 04c523f..d8176fa 100644
  }
  
 diff --git a/Sources/Features/Settings/SettingsView.swift b/Sources/Features/Settings/SettingsView.swift
-index dbc9a14..f5f4b9d 100644
+index dbc9a14..82d4925 100644
 --- a/Sources/Features/Settings/SettingsView.swift
 +++ b/Sources/Features/Settings/SettingsView.swift
 @@ -307,17 +307,21 @@ struct SettingsView: View {
@@ -465,16 +465,17 @@ index dbc9a14..f5f4b9d 100644
                  sectionContent
              }
              .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
-@@ -648,6 +656,8 @@ private struct ThemeSwatch: View {
+@@ -648,6 +656,9 @@ private struct ThemeSwatch: View {
  // MARK: - Layout (port of LayoutSettingsScreen)
  
  struct LayoutSettingsContent: View {
 +    @AppStorage("nuvio.cinematic.useLegacySidebar") private var useLegacySidebar = false
 +    @AppStorage("nuvio.cinematic.useSavedHomeLayout") private var useSavedHomeLayout = false
++    @AppStorage("nuvio.cinematic.autoHideNavigation") private var autoHideNavigation = true
      @Environment(\.nuvioColors) private var colors
      @Environment(AppSettings.self) private var settings
      @Environment(Router.self) private var router
-@@ -657,19 +667,26 @@ struct LayoutSettingsContent: View {
+@@ -657,19 +668,26 @@ struct LayoutSettingsContent: View {
  
          VStack(alignment: .leading, spacing: NuvioTheme.components.settings.rowGap) {
              SettingsCard(title: L10n.text("settings.layout.home_layout", fallback: "Home layout")) {
@@ -503,7 +504,7 @@ index dbc9a14..f5f4b9d 100644
                          }
                      )
                  }
-@@ -702,18 +719,26 @@ struct LayoutSettingsContent: View {
+@@ -702,18 +720,34 @@ struct LayoutSettingsContent: View {
              }
  
              SettingsCard(title: L10n.text("settings.section.sidebar", fallback: "Sidebar")) {
@@ -524,6 +525,14 @@ index dbc9a14..f5f4b9d 100644
 +                    isOn: $useLegacySidebar
                  )
 -                SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
++                if !useLegacySidebar {
++                    SettingsToggle(
++                        title: "Auto-hide top navigation",
++                        subtitle: "Show the menu when focused. Keep it visible by turning this off.",
++                        systemImage: "rectangle.topthird.inset.filled",
++                        isOn: $autoHideNavigation
++                    )
++                }
 +                if useLegacySidebar {
 +                    SettingsToggle(title: L10n.text("settings.layout.modern_sidebar", fallback: "Modern sidebar"), systemImage: "sidebar.leading", isOn: $layout.modernSidebarEnabled)
 +                    SettingsOptionRow(
@@ -543,13 +552,13 @@ index dbc9a14..f5f4b9d 100644
              SettingsCard(
 diff --git a/Sources/Features/Shell/CinematicNavigationScaffold.swift b/Sources/Features/Shell/CinematicNavigationScaffold.swift
 new file mode 100644
-index 0000000..1b38e2d
+index 0000000..40107dd
 --- /dev/null
 +++ b/Sources/Features/Shell/CinematicNavigationScaffold.swift
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,190 @@
 +import SwiftUI
 +
-+/// The modern shell uses a fixed top navigation bar. The existing classic and hidden
++/// The modern shell uses a focus-revealed top navigation bar. The existing classic and hidden
 +/// sidebar modes are retained when explicitly selected in Layout settings.
 +struct AdaptiveNavigationScaffold<Content: View>: View {
 +    // Do not inherit the Android sidebar flags: existing and synced preferences
@@ -586,6 +595,24 @@ index 0000000..1b38e2d
 +    @Environment(ProfileStore.self) private var profiles
 +    @Environment(\.resetFocus) private var resetFocus
 +    @Namespace private var shellFocus
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
++    @AppStorage("nuvio.cinematic.autoHideNavigation") private var autoHideNavigation = true
++
++    private enum NavigationFocus: Hashable {
++        case tab(RootTab)
++        case profile
++    }
++
++    @FocusState private var navigationFocus: NavigationFocus?
++
++    // Keep an actual focus target in the same position while hiding its artwork.
++    // In particular, do not use opacity(0), hidden(), or disabled() on a button
++    // or the complete focus section: the tvOS focus engine can skip those views.
++    private var showsNavigation: Bool {
++        !autoHideNavigation || voiceOverEnabled || navigationFocus != nil
++            || !router.contentHasFocusableViews
++    }
 +
 +    @ViewBuilder var content: Content
 +
@@ -630,6 +657,7 @@ index 0000000..1b38e2d
 +                    .foregroundStyle(colors.textPrimary)
 +            }
 +            .fixedSize()
++            .opacity(showsNavigation ? 1 : 0)
 +            .accessibilityHidden(true)
 +            .padding(.trailing, dp(12))
 +
@@ -654,8 +682,9 @@ index 0000000..1b38e2d
 +                        .frame(maxWidth: .infinity)
 +                        .frame(height: dp(40))
 +                }
-+                .buttonStyle(CinematicNavStyle(selected: router.selectedTab == tab))
++                .buttonStyle(CinematicNavStyle(selected: router.selectedTab == tab, visible: showsNavigation))
 +                .focusEffectDisabled()
++                .focused($navigationFocus, equals: .tab(tab))
 +                .accessibilityLabel(tab.title)
 +                .accessibilityAddTraits(router.selectedTab == tab ? .isSelected : [])
 +                .accessibilityIdentifier("sidebar.tab.\(tab.rawValue)")
@@ -665,10 +694,12 @@ index 0000000..1b38e2d
 +            if let active = profiles.activeProfile {
 +                Button(action: { profiles.requestSelection() }) {
 +                    ProfileAvatar(profile: active, diameter: dp(30))
++                        .opacity(showsNavigation ? 1 : 0)
 +                        .frame(width: dp(47), height: dp(40))
 +                }
-+                .buttonStyle(CinematicNavStyle(selected: false))
++                .buttonStyle(CinematicNavStyle(selected: false, visible: showsNavigation))
 +                .focusEffectDisabled()
++                .focused($navigationFocus, equals: .profile)
 +                .accessibilityLabel(L10n.text("shell.switch_profile", fallback: "Switch profile"))
 +                .accessibilityValue(active.name)
 +                .accessibilityIdentifier("navigation.profile")
@@ -676,7 +707,8 @@ index 0000000..1b38e2d
 +        }
 +        .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
 +        .padding(.vertical, dp(8))
-+        .background(colors.backgroundElevated)
++        .background(showsNavigation ? colors.backgroundElevated : Color.clear)
++        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showsNavigation)
 +    }
 +}
 +
@@ -687,13 +719,15 @@ index 0000000..1b38e2d
 +    @Environment(\.nuvioColors) private var colors
 +    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 +    let selected: Bool
++    let visible: Bool
 +
 +    func makeBody(configuration: Configuration) -> some View {
 +        let shape = RoundedRectangle(cornerRadius: dp(8), style: .continuous)
++        let show = visible || focused
 +        return configuration.label
-+            .foregroundStyle(focused ? Color.black : colors.textPrimary)
++            .foregroundStyle(show ? (focused ? Color.black : colors.textPrimary) : Color.clear)
 +            .background {
-+                shape.fill(focused ? Color.white : selected ? colors.surfaceVariant : Color.clear)
++                shape.fill(focused ? Color.white : (show && selected ? colors.surfaceVariant : Color.clear))
 +            }
 +            .overlay {
 +                if focused {
@@ -701,7 +735,7 @@ index 0000000..1b38e2d
 +                }
 +            }
 +            .overlay(alignment: .bottom) {
-+                if selected {
++                if show && selected {
 +                    Capsule()
 +                        .fill(focused ? Color.black : colors.secondary)
 +                        .frame(width: dp(14), height: dp(2))
@@ -779,10 +813,10 @@ index 9abf796..292e506 100644
      }
  
 diff --git a/UITests/SidebarNavigationUITests.swift b/UITests/SidebarNavigationUITests.swift
-index 9f8c891..f172e8c 100644
+index 9f8c891..7cdcfde 100644
 --- a/UITests/SidebarNavigationUITests.swift
 +++ b/UITests/SidebarNavigationUITests.swift
-@@ -10,11 +10,13 @@ final class SidebarNavigationUITests: XCTestCase {
+@@ -10,11 +10,14 @@ final class SidebarNavigationUITests: XCTestCase {
          continueAfterFailure = false
      }
  
@@ -794,10 +828,11 @@ index 9f8c891..f172e8c 100644
              "-settingsSection", "layout",
 +            "-nuvio.cinematic.useLegacySidebar", (legacy ?? (!modern || hidden)) ? "YES" : "NO",
 +            "-nuvio.cinematic.useSavedHomeLayout", "NO",
++            "-nuvio.cinematic.autoHideNavigation", "YES",
              "-nuvioSetting", "layout.modern_sidebar_enabled=\(modern)",
              "-nuvioSetting", "layout.sidebar_hidden=\(hidden)",
              "-nuvioSetting", "app.settings_ui_style=RAIL"
-@@ -92,9 +94,32 @@ final class SidebarNavigationUITests: XCTestCase {
+@@ -92,9 +95,42 @@ final class SidebarNavigationUITests: XCTestCase {
          verifySettingsNavigation()
      }
  
@@ -830,10 +865,20 @@ index 9f8c891..f172e8c 100644
 +        if focusedSidebarButton.exists { press(.down) }
 +        XCTAssertTrue(focusedButton.exists)
 +        XCTAssertFalse(focusedSidebarButton.exists, "Content must accept focus")
++        // The menu is visually hidden in content, but its focus targets must remain
++        // reachable. Returning Up must reveal a real button, not an invisible trap.
++        for _ in 0..<12 {
++            if focusedSidebarButton.exists { break }
++            press(.up)
++        }
++        XCTAssertTrue(focusedSidebarButton.exists, "Up must return to the auto-hidden top navigation")
++        press(.down)
++        XCTAssertTrue(focusedButton.exists)
++        XCTAssertFalse(focusedSidebarButton.exists, "Down must return to content after revealing the menu")
      }
  
      func testHiddenSidebarHandsFocusToSettings() {
-@@ -102,22 +127,13 @@ final class SidebarNavigationUITests: XCTestCase {
+@@ -102,22 +138,13 @@ final class SidebarNavigationUITests: XCTestCase {
          verifySettingsNavigation()
      }
  
