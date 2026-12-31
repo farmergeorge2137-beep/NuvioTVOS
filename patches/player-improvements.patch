@@ -1,0 +1,481 @@
+diff --git a/Sources/App/RootView.swift b/Sources/App/RootView.swift
+index f206400..c9cb137 100644
+--- a/Sources/App/RootView.swift
++++ b/Sources/App/RootView.swift
+@@ -118,7 +118,7 @@ struct RootView: View {
+         .environment(\.posterMetrics, settings.posterMetrics)
+         .environment(\.cardDepth, settings.cardDepthStyle)
+         .environment(\.navigationFeel, settings.navigationFeel)
+-        .fullScreenCover(item: $router.playback) { request in
++        .fullScreenCover(item: $router.playback, onDismiss: { router.finishPlaybackPresentation() }) { request in
+             PlayerView(request: request)
+                 // Replacing a source remains in the same full-screen presentation, but the
+                 // decoder must be rebuilt for the new URL rather than retaining the old engine.
+diff --git a/Sources/App/Router.swift b/Sources/App/Router.swift
+index d9d6c55..0802742 100644
+--- a/Sources/App/Router.swift
++++ b/Sources/App/Router.swift
+@@ -284,6 +284,18 @@ final class Router {
+     /// Presented as a full-screen cover so playback owns the whole display, the way the
+     /// Android player activity does.
+     var playback: PlaybackRequest?
++    // Navigation must wait until the old full-screen player is fully dismissed.
++    private var streamsAfterPlayback: StreamRequest?
++
++    func queueStreamsAfterPlayback(_ request: StreamRequest) {
++        streamsAfterPlayback = request
++    }
++
++    func finishPlaybackPresentation() {
++        guard let request = streamsAfterPlayback else { return }
++        streamsAfterPlayback = nil
++        openStreams(request)
++    }
+     /// The long-press dialog, presented from the root so every rail and grid reaches it without
+     /// each call site wiring its own sheet. See `PosterOptionsPolicy`.
+     var posterOptions: PosterOptionsRequest?
+diff --git a/Sources/Data/AutomaticSubtitleOffset.swift b/Sources/Data/AutomaticSubtitleOffset.swift
+new file mode 100644
+index 0000000..8064edc
+--- /dev/null
++++ b/Sources/Data/AutomaticSubtitleOffset.swift
+@@ -0,0 +1,84 @@
++import Foundation
++
++/// Estimates a constant timing correction against a known-good embedded subtitle track.
++/// The matcher refuses ambiguous sequences; it never changes playback or subtitle state itself.
++enum AutomaticSubtitleOffset {
++    struct Line: Hashable {
++        let start: Double
++        let end: Double
++        let text: String
++    }
++
++    private static func key(_ text: String) -> String {
++        text.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }
++            .map { String($0) }.joined()
++    }
++
++    private static func median(_ values: [Double]) -> Double {
++        let sorted = values.sorted()
++        return sorted[sorted.count / 2]
++    }
++
++    static func estimate(external: [Line], reference: [Line], limit: Double = 60) -> Double? {
++        let a = Array(Set(external.filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start })).sorted { $0.start < $1.start }
++        let b = Array(Set(reference.filter { $0.start.isFinite && $0.end.isFinite && $0.end > $0.start })).sorted { $0.start < $1.start }
++        guard a.count >= 3, b.count >= 3 else { return nil }
++
++        // Unique dialogue matches are strongest, and also handle differently split caption timing.
++        let aText = Dictionary(grouping: a, by: { key($0.text) })
++        let bText = Dictionary(grouping: b, by: { key($0.text) })
++        let shifts = aText.compactMap { pair -> Double? in
++            guard pair.key.count >= 12, pair.value.count == 1,
++                  let match = bText[pair.key], match.count == 1 else { return nil }
++            let delta = match[0].start - pair.value[0].start
++            return abs(delta) <= limit ? delta : nil
++        }
++        if shifts.count >= 3 {
++            let center = median(shifts)
++            let agreeing = shifts.filter { abs($0 - center) <= 0.35 }
++            if agreeing.count >= 3, Double(agreeing.count) >= 0.75 * Double(shifts.count) {
++                return median(agreeing)
++            }
++        }
++
++        // A translation cannot match text. Vote on the intervals and durations of dialogue lines,
++        // then require several one-to-one matches and reject competing offsets.
++        guard a.count >= 8, b.count >= 8 else { return nil }
++        var votes: [Int: Int] = [:]
++        for x in a {
++            for y in b {
++                let delta = y.start - x.start
++                guard abs(delta) <= limit,
++                      abs((x.end - x.start) - (y.end - y.start)) <= 0.65 else { continue }
++                votes[Int((delta / 0.2).rounded()), default: 0] += 1
++            }
++        }
++        let candidates = votes.sorted { $0.value > $1.value }.prefix(24)
++        var scores: [(offset: Double, count: Int)] = []
++        for candidate in candidates {
++            let guess = Double(candidate.key) * 0.2
++            var used = Set<Int>()
++            var matches: [Double] = []
++            for x in a {
++                var best: (index: Int, distance: Double)?
++                for (i, y) in b.enumerated() where !used.contains(i) {
++                    let distance = abs(y.start - x.start - guess)
++                    guard distance <= 0.30,
++                          abs((x.end - x.start) - (y.end - y.start)) <= 0.65 else { continue }
++                    if best == nil || distance < best!.distance { best = (i, distance) }
++                }
++                if let best {
++                    used.insert(best.index)
++                    matches.append(b[best.index].start - x.start)
++                }
++            }
++            if matches.count >= 8 { scores.append((median(matches), matches.count)) }
++        }
++        guard let best = scores.max(by: { $0.count < $1.count }),
++              Double(best.count) >= 0.70 * Double(min(a.count, b.count)) else { return nil }
++        if scores.contains(where: { abs($0.offset - best.offset) > 0.65 && $0.count >= best.count - 2 }) {
++            return nil
++        }
++        return best.offset
++    }
++}
+diff --git a/Sources/Features/Player/MPVEngine.swift b/Sources/Features/Player/MPVEngine.swift
+index bf2e708..71f3f68 100644
+--- a/Sources/Features/Player/MPVEngine.swift
++++ b/Sources/Features/Player/MPVEngine.swift
+@@ -371,6 +371,100 @@ final class MPVEngine {
+     static let audioDelayLimit: Double = 3
+     static let subtitleDelayLimit: Double = 60
+ 
++    /// The reference is decoded but never displayed. Keep the primary subtitle selection and
++    /// any existing delay untouched until the matcher has a confident answer.
++    private func subtitleSyncReference(for selected: PlayerTrack) -> PlayerTrack? {
++        let eligible = subtitleTracks.filter {
++            !$0.isExternal && !$0.isForced && $0.id != selected.id &&
++            ($0.codec.map { Self.styledSubtitleCodecs.contains($0.lowercased()) || ["ass", "ssa"].contains($0.lowercased()) } ?? false)
++        }
++        let language = selected.language.map(MediaLanguage.normalise)
++        return eligible.first { language != nil && $0.language.map(MediaLanguage.normalise) == language }
++            ?? eligible.first { $0.isDefault }
++            ?? eligible.first { $0.language.map(MediaLanguage.normalise) == "eng" }
++            ?? eligible.first
++    }
++
++    var canAutoSyncSubtitles: Bool {
++        guard let selected = subtitleTracks.first(where: { $0.isSelected && $0.isExternal }) else { return false }
++        return subtitleSyncReference(for: selected) != nil
++    }
++
++    func automaticSubtitleOffset() async -> Double? {
++        guard let syncHandle = handle,
++              let selected = subtitleTracks.first(where: { $0.isSelected && $0.isExternal }),
++              let reference = subtitleSyncReference(for: selected),
++              propertyString("sid") == String(selected.id) else { return nil }
++
++        let oldSecondary = propertyString("secondary-sid") ?? "no"
++        let oldVisibility = propertyString("secondary-sub-visibility") ?? "yes"
++        let oldSecondaryDelay = propertyString("secondary-sub-delay") ?? "0"
++        let originalDelay = subtitleDelay
++        defer {
++            if handle == syncHandle {
++                mpv_set_property_string(syncHandle, "secondary-sid", oldSecondary)
++                mpv_set_property_string(syncHandle, "secondary-sub-delay", oldSecondaryDelay)
++                mpv_set_property_string(syncHandle, "secondary-sub-visibility", oldVisibility)
++                refreshTracks()
++            }
++        }
++        guard mpv_set_property_string(syncHandle, "secondary-sub-visibility", "no") >= 0,
++              mpv_set_property_string(syncHandle, "secondary-sub-delay", "0") >= 0,
++              mpv_set_property_string(syncHandle, "secondary-sid", String(reference.id)) >= 0 else { return nil }
++
++        var externalLines = Set<AutomaticSubtitleOffset.Line>()
++        var referenceLines = Set<AutomaticSubtitleOffset.Line>()
++        var lastPosition = position
++        for tick in 0..<120 {
++            guard !Task.isCancelled, handle == syncHandle, errorMessage == nil, !didEnd,
++                  propertyString("sid") == String(selected.id),
++                  propertyString("secondary-sid") == String(reference.id),
++                  subtitleDelay == originalDelay else { return nil }
++            let now = position
++            if abs(now - lastPosition) > 5 {
++                // A seek changes the evidence window; don't combine unrelated sections.
++                externalLines.removeAll()
++                referenceLines.removeAll()
++            }
++            lastPosition = now
++            if let line = currentSyncLine(prefix: "sub") { externalLines.insert(line) }
++            if let line = currentSyncLine(prefix: "secondary-sub") { referenceLines.insert(line) }
++            if tick % 4 == 0 {
++                // Newer libmpv builds expose the decoded timeline. The current-line sampling
++                // above also works on older builds without that property.
++                externalLines.formUnion(syncTimeline(property: "sub-lines", around: now))
++                referenceLines.formUnion(syncTimeline(property: "secondary-sub-lines", around: now))
++                externalLines = Set(externalLines.filter { abs($0.start - now) <= 100 })
++                referenceLines = Set(referenceLines.filter { abs($0.start - now) <= 100 })
++                let a = Array(externalLines.sorted { abs($0.start - now) < abs($1.start - now) }.prefix(100))
++                let b = Array(referenceLines.sorted { abs($0.start - now) < abs($1.start - now) }.prefix(100))
++                if let offset = AutomaticSubtitleOffset.estimate(external: a, reference: b, limit: Self.subtitleDelayLimit) {
++                    return offset
++                }
++            }
++            do { try await Task.sleep(for: .milliseconds(500)) }
++            catch { return nil }
++        }
++        return nil
++    }
++
++    private func currentSyncLine(prefix: String) -> AutomaticSubtitleOffset.Line? {
++        guard let start = propertyDouble(prefix + "-start"), let end = propertyDouble(prefix + "-end"),
++              end > start, let text = propertyString(prefix + "-text") else { return nil }
++        return .init(start: start, end: end, text: text)
++    }
++
++    private func syncTimeline(property: String, around time: Double) -> [AutomaticSubtitleOffset.Line] {
++        guard let raw = propertyString(property), let data = raw.data(using: .utf8),
++              let entries = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
++        return entries.compactMap { row in
++            guard let start = row["start"] as? Double, start.isFinite, abs(start - time) <= 100,
++                  let end = row["end"] as? Double, end.isFinite, end > start,
++                  let text = row["text"] as? String else { return nil }
++            return .init(start: start, end: end, text: text)
++        }
++    }
++
+     func adjustAudioDelay(by seconds: Double) {
+         setAudioDelay(audioDelay + seconds)
+     }
+@@ -806,6 +900,7 @@ final class MPVEngine {
+ 
+         var audio: [MPVTrack] = []
+         var subtitles: [MPVTrack] = []
++        let primarySubtitleID = propertyString("sid")
+         for entry in entries {
+             guard let id = entry["id"] as? Int64 ?? (entry["id"] as? Int).map(Int64.init),
+                   let type = entry["type"] as? String else { continue }
+@@ -813,7 +908,9 @@ final class MPVEngine {
+                 id: id,
+                 title: (entry["title"] as? String) ?? "",
+                 language: entry["lang"] as? String,
+-                isSelected: (entry["selected"] as? Bool) ?? false,
++                isSelected: type == "sub" && primarySubtitleID != nil
++                    ? primarySubtitleID == String(id)
++                    : ((entry["selected"] as? Bool) ?? false),
+                 isExternal: (entry["external"] as? Bool) ?? false,
+                 isDefault: (entry["default"] as? Bool) ?? false,
+                 isForced: (entry["forced"] as? Bool) ?? false,
+diff --git a/Sources/Features/Player/PlayerChrome.swift b/Sources/Features/Player/PlayerChrome.swift
+index 5671317..04c523f 100644
+--- a/Sources/Features/Player/PlayerChrome.swift
++++ b/Sources/Features/Player/PlayerChrome.swift
+@@ -97,6 +97,8 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+     /// The system Now Playing card and remote commands (`NowPlayingPublisher`).
+     @State private var nowPlaying = NowPlayingPublisher()
+     @State private var picker: TrackPicker?
++    @State private var automaticSubtitleSyncTask: Task<Void, Never>?
++    @State private var reportedRenderedProgress = false
+     /// The speed the viewer themselves chose, remembered so a party correction can hand it back
+     /// when it finishes rather than resetting everyone to 1×.
+     @State private var viewerSpeed: Double = 1
+@@ -268,6 +270,7 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+         }
+         .task { start() }
+         .onDisappear {
++            automaticSubtitleSyncTask?.cancel()
+             hideTask?.cancel()
+             scrubCommit?.cancel()
+             holdSeek?.cancel()
+@@ -298,6 +301,11 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+         .onChange(of: engine.position) { previous, position in
+             // A jump, not the clock running: the system extrapolates between updates.
+             if abs(position - previous) > 2 { nowPlaying.update(engine: engine) }
++            if !reportedRenderedProgress, engine.hasRenderedFrame, !engine.isPaused,
++               position > previous, position - previous < 2, engine.errorMessage == nil {
++                reportedRenderedProgress = true
++                onPlaybackState(false, false)
++            }
+             onPlaybackTime(position, engine.duration)
+             // Same 5s cadence as the AVFoundation path.
+             guard position - lastPersistedPosition >= 5 || lastPersistedPosition == 0 else { return }
+@@ -570,6 +578,7 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+     }
+ 
+     private func chooseSubtitleTrack(_ track: PlayerTrack?) {
++        automaticSubtitleSyncTask?.cancel()
+         pendingSubtitle = nil
+         subtitleRestoreDeadline?.cancel()
+         engine.selectSubtitleTrack(track?.id)
+@@ -1569,6 +1578,20 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+                     ) { picker = .subtitleSync }
+                 }
+ 
++                #if canImport(Libmpv)
++                if let mpv = engine as? MPVEngine {
++                    PlayerRailCard(
++                        title: automaticSubtitleSyncTask == nil ? "Automatic subtitle sync" : "Cancel automatic sync",
++                        subtitle: mpv.canAutoSyncSubtitles ? "Align with embedded subtitle timing" : "Requires an external subtitle and embedded text track"
++                    ) { startOrCancelAutomaticSubtitleSync(mpv) }
++                } else if Engine.label == "Aether", let onSwitchEngine {
++                    PlayerRailCard(
++                        title: "Automatic subtitle sync",
++                        subtitle: "Switch to MPV to align subtitles"
++                    ) { closePicker(); onSwitchEngine() }
++                }
++                #endif
++
+                 PlayerRailCard(title: L10n.text("player.reset_subtitle_delay")) {
+                     applySubtitleDelay(0)
+                 }
+@@ -1609,7 +1632,38 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
+     }
+ 
+     /// The one place the subtitle delay is written, so mpv's renderer and the host's stay level.
++    #if canImport(Libmpv)
++    private func startOrCancelAutomaticSubtitleSync(_ mpv: MPVEngine) {
++        if let task = automaticSubtitleSyncTask {
++            task.cancel()
++            closePicker()
++            flash("Automatic sync cancelled")
++            return
++        }
++        guard mpv.canAutoSyncSubtitles else {
++            closePicker()
++            flash("Select an external subtitle; an embedded text track is required")
++            return
++        }
++        closePicker()
++        flash("Syncing subtitles — keep playback running")
++        automaticSubtitleSyncTask = Task { @MainActor in
++            let offset = await mpv.automaticSubtitleOffset()
++            defer { automaticSubtitleSyncTask = nil }
++            guard !Task.isCancelled else { return }
++            if let offset {
++                mpv.setSubtitleDelay(offset)
++                onSubtitleDelayChange?(mpv.subtitleDelay)
++                flash("Subtitles synced: " + delayLabel(mpv.subtitleDelay))
++            } else {
++                flash("No reliable subtitle match — delay unchanged")
++            }
++        }
++    }
++    #endif
++
+     private func applySubtitleDelay(_ seconds: Double) {
++        automaticSubtitleSyncTask?.cancel()
+         engine.setSubtitleDelay(seconds)
+         onSubtitleDelayChange?(engine.subtitleDelay)
+     }
+diff --git a/Sources/Features/Player/PlayerView.swift b/Sources/Features/Player/PlayerView.swift
+index e990db3..c959a5d 100644
+--- a/Sources/Features/Player/PlayerView.swift
++++ b/Sources/Features/Player/PlayerView.swift
+@@ -2398,7 +2398,7 @@ struct PlayerView: View {
+             // with it, and ignores it entirely when the preference is off.
+             release: settings.player.preferBingeGroupNextEpisode ? playingRelease : nil
+         )
+-        router.openStreams(next)
++        router.queueStreamsAfterPlayback(next)
+         dismiss()
+     }
+ 
+@@ -2427,7 +2427,7 @@ struct PlayerView: View {
+             // with it, and ignores it entirely when the preference is off.
+             release: settings.player.preferBingeGroupNextEpisode ? playingRelease : nil
+         )
+-        router.openStreams(next)
++        router.queueStreamsAfterPlayback(next)
+     }
+ 
+     /// Recorded once playback has actually started, as upstream does, so a link that never
+diff --git a/Sources/Features/Streams/StreamsView.swift b/Sources/Features/Streams/StreamsView.swift
+index d3661dd..9abf796 100644
+--- a/Sources/Features/Streams/StreamsView.swift
++++ b/Sources/Features/Streams/StreamsView.swift
+@@ -677,7 +677,7 @@ struct StreamsView: View {
+         .sheet(item: $handOff) { pending in
+             ExternalPlayerPicker(playback: pending.playback) {
+                 handOff = nil
+-                router.play(pending.playback)
++                presentPlayback(pending.playback)
+             }
+         }
+         .task {
+@@ -996,7 +996,7 @@ struct StreamsView: View {
+     /// not go back through the debrid round the list's own rows take.
+     private func play(shared: PartyStream) {
+         didAutoPlay = true
+-        router.play(
++        presentPlayback(
+             PlaybackRequest(
+                 streamURL: shared.url,
+                 title: request.title,
+@@ -1255,6 +1255,11 @@ struct StreamsView: View {
+         await rewatchConsent.askAndAwait(.init(seriesKey: seriesKey, title: request.title))
+     }
+ 
++    private func presentPlayback(_ playback: PlaybackRequest) {
++        autoPlayFlowActive = false
++        router.play(playback)
++    }
++
+     private func play(
+         _ stream: Stream,
+         sourceStableKey: String? = nil,
+@@ -1314,7 +1319,7 @@ struct StreamsView: View {
+                     serverPlaySessionId: session.playSessionId,
+                     serverDurationMs: session.durationMs
+                 )
+-                router.play(playback)
++                presentPlayback(playback)
+             } catch {
+                 // Leave the viewer on the stream list if the server is unreachable.
+             }
+@@ -1371,14 +1376,14 @@ struct StreamsView: View {
+         // An encrypted stream only plays where it can be decrypted: mpv, inside Nuvio. Upstream
+         // keeps ClearKey streams off external players the same way.
+         if playback.clearKeys?.nilIfBlank != nil {
+-            router.play(playback)
++            presentPlayback(playback)
+             return
+         }
+ 
+         // Where the stream opens: internally, in a chosen external app, or ask each time.
+         switch settings.player.playerPreference {
+         case .internalPlayer:
+-            router.play(playback)
++            presentPlayback(playback)
+ 
+         case .externalPlayer:
+             let preferred = ExternalPlayer(rawValue: settings.player.preferredExternalPlayer)
+@@ -1392,12 +1397,12 @@ struct StreamsView: View {
+                 handOff = HandOffRequest(playback: playback)
+             } else {
+                 // Nothing installed: falling back beats refusing to play.
+-                router.play(playback)
++                presentPlayback(playback)
+             }
+ 
+         case .askEveryTime:
+             if installed.isEmpty {
+-                router.play(playback)
++                presentPlayback(playback)
+             } else {
+                 handOff = HandOffRequest(playback: playback)
+             }
+diff --git a/Tests/AutomaticSubtitleOffsetTests.swift b/Tests/AutomaticSubtitleOffsetTests.swift
+new file mode 100644
+index 0000000..b5b6d77
+--- /dev/null
++++ b/Tests/AutomaticSubtitleOffsetTests.swift
+@@ -0,0 +1,27 @@
++import XCTest
++@testable import Nuvio
++
++final class AutomaticSubtitleOffsetTests: XCTestCase {
++    typealias Line = AutomaticSubtitleOffset.Line
++
++    func testMatchingDialogueNeedsPositiveDelay() {
++        let a = [Line(start: 10, end: 12, text: "First distinct dialogue"),
++                 Line(start: 17, end: 19, text: "Second distinct dialogue"),
++                 Line(start: 21, end: 23, text: "Third distinct dialogue")]
++        let b = a.map { Line(start: $0.start + 2.5, end: $0.end + 2.5, text: $0.text) }
++        XCTAssertEqual(AutomaticSubtitleOffset.estimate(external: a, reference: b) ?? .nan, 2.5, accuracy: 0.001)
++        XCTAssertEqual(AutomaticSubtitleOffset.estimate(external: b, reference: a) ?? .nan, -2.5, accuracy: 0.001)
++    }
++
++    func testDifferentLanguagesCanMatchIrregularTiming() {
++        let starts: [Double] = [14, 17.3, 21.8, 24.9, 33.2, 39.9, 44.1, 50.8, 58.2, 65.7]
++        let a = starts.enumerated().map { Line(start: $0.element, end: $0.element + 1.2 + Double($0.offset % 4) * 0.3, text: "A") }
++        let b = a.map { Line(start: $0.start - 4.2, end: $0.end - 4.2, text: "B") }
++        XCTAssertEqual(AutomaticSubtitleOffset.estimate(external: a, reference: b) ?? .nan, -4.2, accuracy: 0.001)
++    }
++
++    func testInsufficientEvidenceLeavesDelayUntouched() {
++        let a = [Line(start: 1, end: 2, text: "One line")]
++        XCTAssertNil(AutomaticSubtitleOffset.estimate(external: a, reference: a))
++    }
++}
