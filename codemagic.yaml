@@ -4,8 +4,18 @@ workflows:
     name: NuvioTVOS 1.0.89 focus + player fixes (unsigned IPA)
     instance_type: mac_mini_m2
     max_build_duration: 60
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      cancel_previous_builds: false
     environment:
       xcode: '27.2'
+      groups:
+        - github_releases
       vars:
         HOMEBREW_NO_AUTO_UPDATE: '1'
     scripts:
@@ -474,7 +484,62 @@ workflows:
         (cd build/ipa && zip -qry ../Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa Payload)
         unzip -tq build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
         shasum -a 256 build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
+    - name: Publish verified IPA to GitHub Releases
+      script: |
+        set +x
+        set -euo pipefail
+        # The manual GitHub Actions fallback reuses these build scripts but publishes separately.
+        if [ -z "${CM_BUILD_ID:-}" ]; then
+          echo "Not running on Codemagic; skipping this publishing step."
+          exit 0
+        fi
+        if [ "${CM_BRANCH:-}" != main ] || [ "${CM_PULL_REQUEST:-false}" = true ] || [ -n "${CM_TAG:-}" ]; then
+          echo "Only main-branch non-tag Codemagic builds publish."
+          exit 0
+        fi
+        : "${GH_TOKEN:?Add a secret GH_TOKEN to the github_releases environment group in Codemagic}"
+        export GH_REPO=farmergeorge2137-beep/NuvioTVOS
+        [[ "${CM_COMMIT:-}" =~ ^[0-9a-f]{40}$ ]]
+        test "$(git -C "$CM_BUILD_DIR" rev-parse HEAD)" = "$CM_COMMIT"
+        command -v gh >/dev/null || brew install gh
+        cd "$CM_BUILD_DIR/nuvio-source/build"
+        shopt -s nullglob
+        ipas=(./*.ipa)
+        sources=(./*-source.zip)
+        test "${#ipas[@]}" = 1
+        test "${#sources[@]}" = 1
+        unzip -tq "${ipas[0]}"
+        unzip -tq "${sources[0]}"
+        shasum -a 256 "${ipas[0]}" "${sources[0]}" > SHA256SUMS.txt
+        tag="nuvio-build-$CM_COMMIT"
+        short="${CM_COMMIT:0:12}"
+        if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)"; then
+          if [ "$draft" = false ]; then
+            echo "Release already published for this commit."
+            exit 0
+          fi
+        else
+          notes="$(mktemp)"
+          trap 'rm -f "$notes"' EXIT
+          cat > "$notes" <<NOTES
+        Automated unsigned tvOS IPA built from commit [$short](https://github.com/$GH_REPO/commit/$CM_COMMIT).
+
+        - Sign the IPA with your usual tvOS sideloading tool.
+        - Patched source archive and SHA-256 checksums are attached.
+        - Built and tested on Codemagic: https://codemagic.io/build/$CM_BUILD_ID
+        NOTES
+          gh release create "$tag" --target "$CM_COMMIT" --draft \
+            --title "NuvioTVOS build $short" --notes-file "$notes"
+        fi
+        gh release upload "$tag" "${ipas[0]}" "${sources[0]}" SHA256SUMS.txt --clobber
+        latest=false
+        if [ "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)" = "$CM_COMMIT" ]; then
+          latest=true
+        fi
+        gh release edit "$tag" --draft=false --latest="$latest"
+        echo "Release published: https://github.com/$GH_REPO/releases/tag/$tag"
     artifacts:
     - nuvio-source/build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
     - nuvio-source/build/NuvioTVOS-1.0.89-player-fix-source.zip
     - nuvio-source/build/archive.log
+    - nuvio-source/build/SHA256SUMS.txt
