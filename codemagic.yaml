@@ -1,7 +1,7 @@
 ---
 workflows:
   nuvio-tvos-focus-fix:
-    name: NuvioTVOS 1.0.89 focus fix (unsigned IPA)
+    name: NuvioTVOS 1.0.89 focus + player fixes (unsigned IPA)
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -26,7 +26,7 @@ workflows:
         test "$(xcodebuild -version | awk 'NR==1 { split($2,v,"."); print v[1] }')" -ge 27
         xcrun swift --version
         xcodebuild -showsdks
-    - name: Apply the sidebar focus repair
+    - name: Apply focus and player fixes
       script: |
         set -euo pipefail
         cd "$CM_BUILD_DIR/nuvio-source"
@@ -309,10 +309,38 @@ workflows:
         PATCH_BASE64
         git apply --check /tmp/nuvio-focus.patch
         git apply /tmp/nuvio-focus.patch
+        git apply --check "$CM_BUILD_DIR/patches/player-improvements.patch"
+        git apply "$CM_BUILD_DIR/patches/player-improvements.patch"
         git diff --stat
-        git add Sources/Features/Shell/SidebarScaffold.swift Sources/Features/Settings/SettingsView.swift UITests/SidebarNavigationUITests.swift
+        git add Sources Tests UITests
         mkdir -p build
-        git archive --format=zip --prefix=NuvioTVOS-main/ -o build/NuvioTVOS-1.0.89-focus-fix-source.zip "$(git write-tree)"
+        git archive --format=zip --prefix=NuvioTVOS-main/ -o build/NuvioTVOS-1.0.89-player-fix-source.zip "$(git write-tree)"
+    - name: Test automatic subtitle offset
+      script: |
+        set -euo pipefail
+        cd "$CM_BUILD_DIR/nuvio-source"
+        TEST_DIR="$(mktemp -d)"
+        trap 'rm -rf "$TEST_DIR"' EXIT
+        cat > "$TEST_DIR/main.swift" <<'SWIFT'
+        import Foundation
+        typealias Line = AutomaticSubtitleOffset.Line
+        let dialogue = [
+            Line(start: 10, end: 12, text: "First distinct dialogue"),
+            Line(start: 17, end: 19, text: "Second distinct dialogue"),
+            Line(start: 21, end: 23, text: "Third distinct dialogue")
+        ]
+        let later = dialogue.map { Line(start: $0.start + 2.5, end: $0.end + 2.5, text: $0.text) }
+        precondition(abs((AutomaticSubtitleOffset.estimate(external: dialogue, reference: later) ?? .nan) - 2.5) < 0.001)
+        precondition(abs((AutomaticSubtitleOffset.estimate(external: later, reference: dialogue) ?? .nan) + 2.5) < 0.001)
+        let starts: [Double] = [14, 17.3, 21.8, 24.9, 33.2, 39.9, 44.1, 50.8, 58.2, 65.7]
+        let external = starts.enumerated().map { Line(start: $0.element, end: $0.element + 1.2 + Double($0.offset % 4) * 0.3, text: "A") }
+        let reference = external.map { Line(start: $0.start - 4.2, end: $0.end - 4.2, text: "B") }
+        precondition(abs((AutomaticSubtitleOffset.estimate(external: external, reference: reference) ?? .nan) + 4.2) < 0.001)
+        precondition(AutomaticSubtitleOffset.estimate(external: Array(dialogue.prefix(1)), reference: later) == nil)
+        print("Subtitle offset tests passed")
+        SWIFT
+        xcrun swiftc Sources/Data/AutomaticSubtitleOffset.swift "$TEST_DIR/main.swift" -o "$TEST_DIR/test-offset"
+        "$TEST_DIR/test-offset"
     - name: Install XcodeGen
       script: |
         set -euo pipefail
@@ -443,10 +471,10 @@ workflows:
         test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")" = 'com.nuvio.tvos'
         mkdir -p build/ipa/Payload
         cp -R "$APP" build/ipa/Payload/
-        (cd build/ipa && zip -qry ../Nuvio-1.0.89-focus-fix-tvOS-unsigned.ipa Payload)
-        unzip -tq build/Nuvio-1.0.89-focus-fix-tvOS-unsigned.ipa
-        shasum -a 256 build/Nuvio-1.0.89-focus-fix-tvOS-unsigned.ipa
+        (cd build/ipa && zip -qry ../Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa Payload)
+        unzip -tq build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
+        shasum -a 256 build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
     artifacts:
-    - nuvio-source/build/Nuvio-1.0.89-focus-fix-tvOS-unsigned.ipa
-    - nuvio-source/build/NuvioTVOS-1.0.89-focus-fix-source.zip
+    - nuvio-source/build/Nuvio-1.0.89-player-fix-tvOS-unsigned.ipa
+    - nuvio-source/build/NuvioTVOS-1.0.89-player-fix-source.zip
     - nuvio-source/build/archive.log
