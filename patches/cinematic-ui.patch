@@ -1,269 +1,950 @@
+diff --git a/Sources/App/NuvioApp.swift b/Sources/App/NuvioApp.swift
+index 21ea0af..2270579 100644
+--- a/Sources/App/NuvioApp.swift
++++ b/Sources/App/NuvioApp.swift
+@@ -34,6 +34,9 @@ struct NuvioApp: App {
+ /// switch has to rebuild all of them — `.id(activeProfileId)` does exactly that, and also
+ /// guarantees no view keeps a reference to the previous profile's data.
+ private struct ProfileGate: View {
++    @AppStorage("tv.appearance.light") private var light = false
++    @AppStorage("tv.appearance.blue") private var blue = true
++
+     let profiles: ProfileStore
+     let account: NuvioAccountStore
+     let sync: NuvioSyncService
+@@ -46,7 +49,7 @@ private struct ProfileGate: View {
+             // store graph — come up.
+             if profiles.shouldPresentSelection {
+                 ProfileSelectionView(profiles: profiles)
+-                    .environment(\.nuvioColors, NuvioColorScheme(palette: ThemeColors.crimson))
++
+             } else if profiles.isLocked, let profile = profiles.activeProfile {
+                 ProfileLockView(profile: profile, profiles: profiles)
+             } else {
+@@ -58,7 +61,8 @@ private struct ProfileGate: View {
+         .environment(account)
+         .environment(sync)
+         .environment(avatars)
+-        .preferredColorScheme(.dark)
++        .environment(\.nuvioColors, NuvioColorScheme(palette: ThemeColors.ocean).television(light: light, blue: blue))
++        .preferredColorScheme(light ? .light : .dark)
+         .task { avatars.loadIfNeeded(configuration: account.configuration) }
+         // On a first-run QR sign-in the initial task ran before a server configuration existed.
+         // Reloading here is what makes the Android/iOS avatar photographs appear in the very
+@@ -71,6 +75,9 @@ private struct ProfileGate: View {
+ }
+ 
+ private struct ProfileScopedRoot: View {
++    @AppStorage("tv.appearance.light") private var light = false
++    @AppStorage("tv.appearance.blue") private var blue = true
++
+     @State private var settings = AppSettings()
+     @State private var addons = AddonStore()
+     @State private var library = LibraryStore()
+@@ -113,7 +120,9 @@ private struct ProfileScopedRoot: View {
+             .environment(calendar)
+             .environment(rewatchConsent)
+             .environment(libraryBadges)
+-            .environment(\.nuvioColors, settings.app.colors)
++            .environment(\.nuvioColors, settings.app.colors.television(
++                light: light, blue: blue, black: settings.app.amoledMode,
++                blackPanels: settings.app.amoledMode && settings.app.amoledSurfaces))
+             .environment(\.nuvioFont, settings.app.font)
+             .environment(\.layoutDirection, settings.app.language.layoutDirection)
+             .environment(\.locale, settings.app.language.locale)
 diff --git a/Sources/App/RootView.swift b/Sources/App/RootView.swift
-index c9cb137..29844c0 100644
+index c9cb137..6fc86bf 100644
 --- a/Sources/App/RootView.swift
 +++ b/Sources/App/RootView.swift
-@@ -39,7 +39,7 @@ struct RootView: View {
+@@ -1,6 +1,7 @@
+ import SwiftUI
+ 
+ struct RootView: View {
++    @AppStorage("tv.appearance.blue") private var blue = true
+     @Environment(\.nuvioColors) private var colors
+     @Environment(Router.self) private var router
+     @Environment(AddonStore.self) private var addons
+@@ -39,7 +40,7 @@ struct RootView: View {
          @Bindable var router = router
  
          NavigationStack(path: $router.path) {
 -            SidebarScaffold {
-+            AdaptiveNavigationScaffold {
++            TelevisionShell {
                  tabContent
              }
              .navigationDestination(for: Route.self) { route in
+@@ -120,6 +121,8 @@ struct RootView: View {
+         .environment(\.navigationFeel, settings.navigationFeel)
+         .fullScreenCover(item: $router.playback, onDismiss: { router.finishPlaybackPresentation() }) { request in
+             PlayerView(request: request)
++                .environment(\.nuvioColors, settings.app.colors.television(light: false, blue: blue))
++                .environment(\.colorScheme, .dark)
+                 // Replacing a source remains in the same full-screen presentation, but the
+                 // decoder must be rebuilt for the new URL rather than retaining the old engine.
+                 .id(request.id)
+diff --git a/Sources/Data/LayoutSettingsStore.swift b/Sources/Data/LayoutSettingsStore.swift
+index 0e1bfec..e881a14 100644
+--- a/Sources/Data/LayoutSettingsStore.swift
++++ b/Sources/Data/LayoutSettingsStore.swift
+@@ -100,7 +100,7 @@ final class LayoutSettingsStore: PreferenceStore {
+     }
+ 
+     var modernHeroFullScreenBackdrop: Bool {
+-        get { bool("modern_hero_full_screen_backdrop", default: true) }
++        get { bool("modern_hero_full_screen_backdrop", default: false) }
+         set { setBool("modern_hero_full_screen_backdrop", newValue) }
+     }
+ 
+@@ -242,7 +242,7 @@ final class LayoutSettingsStore: PreferenceStore {
+     // MARK: - Focused poster expansion
+ 
+     var focusedPosterBackdropExpandEnabled: Bool {
+-        get { bool("focused_poster_backdrop_expand_enabled", default: true) }
++        get { bool("focused_poster_backdrop_expand_enabled", default: false) }
+         set { setBool("focused_poster_backdrop_expand_enabled", newValue) }
+     }
+ 
 diff --git a/Sources/DesignSystem/Theme.swift b/Sources/DesignSystem/Theme.swift
-index 286d5ea..0dd6bfc 100644
+index 286d5ea..3cba6ac 100644
 --- a/Sources/DesignSystem/Theme.swift
 +++ b/Sources/DesignSystem/Theme.swift
-@@ -49,11 +49,11 @@ struct ThemeColorPalette {
-     var onSecondaryVariant: Color = NuvioPrimitives.white
-     var focusRing: Color
-     var focusBackground: Color
--    var background: Color = NuvioPrimitives.neutral950
--    var backgroundElevated: Color = NuvioPrimitives.neutral900
--    var backgroundCard: Color = NuvioPrimitives.neutral825
--    var surface: Color = NuvioPrimitives.neutral875
--    var surfaceVariant: Color = NuvioPrimitives.neutral800
-+    var background: Color = Color(hex: 0xFF0B0E13)
-+    var backgroundElevated: Color = Color(hex: 0xFF151A22)
-+    var backgroundCard: Color = Color(hex: 0xFF191E26)
-+    var surface: Color = Color(hex: 0xFF191E26)
-+    var surfaceVariant: Color = Color(hex: 0xFF303944)
-     var panel: Color = NuvioPrimitives.neutral900
-     var overlay: Color = Color(hex: 0xD9000000)
-     var field: Color = NuvioPrimitives.neutral850
-@@ -72,13 +72,13 @@ enum ThemeColors {
-     )
+@@ -145,72 +145,115 @@ enum ThemeColors {
+ // MARK: - Color scheme (port of NuvioColorScheme)
  
-     static let ocean = ThemeColorPalette(
--        secondary: NuvioPrimitives.blue500,
-+        secondary: Color(hex: 0xFF8BC9D9),
-         secondaryVariant: NuvioPrimitives.blue700,
-         focusRing: NuvioPrimitives.blue300,
-         focusBackground: Color(hex: 0xFF1A2D3D),
--        background: Color(hex: 0xFF0D0D0F),
--        backgroundElevated: Color(hex: 0xFF1A1A1E),
--        backgroundCard: Color(hex: 0xFF1A1F24)
-+        background: Color(hex: 0xFF0B0E13),
-+        backgroundElevated: Color(hex: 0xFF151A22),
-+        backgroundCard: Color(hex: 0xFF191E26)
-     )
+ struct NuvioColorScheme {
+-    let background: Color
+-    let backgroundElevated: Color
+-    let backgroundCard: Color
+-    let surface: Color
+-    let surfaceVariant: Color
+-    let panel: Color
+-    let overlay: Color
+-    let field: Color
+-    let menu: Color
+-    let modal: Color
+-    let playerOverlay: Color
+-    let divider: Color
+-
+-    let primary: Color
+-    let primaryVariant: Color
+-    let onPrimary: Color
+-    let secondary: Color
+-    let secondaryVariant: Color
+-    let onSecondary: Color
+-    let onSecondaryVariant: Color
+-
+-    let textPrimary: Color
+-    let textSecondary: Color
+-    let textTertiary: Color
+-    let textDisabled: Color
+-    let textInverse: Color
+-
+-    let focusRing: Color
+-    let focusBackground: Color
+-    let focusContent: Color
+-    let focusScrim: Color
+-
+-    let rating: Color
+-    let error: Color
+-    let warning: Color
+-    let success: Color
+-    let info: Color
+-    let watched: Color
+-    let unwatched: Color
+-    let cached: Color
+-    let torrent: Color
+-    let premium: Color
+-
+-    let border: Color
+-    let borderFocused: Color
+-    let borderMuted: Color
+-
+-    let scrim: Color
+-    let imageScrim: Color
+-    let videoControlsScrim: Color
+-    let posterFallback: Color
+-
+-    let disabledContainer: Color
+-    let disabledContent: Color
+-    let disabledBorder: Color
+-    let disabledOverlay: Color
+-
+-    let glassPanelTop: Color
+-    let glassPanelMiddle: Color
+-    let glassPanelBottom: Color
+-    let glow: Color
+-
+-    let sourceTrakt: Color
+-    let sourceTmdb: Color
+-    let sourceImdb: Color
+-    let sourceMdblist: Color
++    private(set) var background: Color
++    private(set) var backgroundElevated: Color
++    private(set) var backgroundCard: Color
++    private(set) var surface: Color
++    private(set) var surfaceVariant: Color
++    private(set) var panel: Color
++    private(set) var overlay: Color
++    private(set) var field: Color
++    private(set) var menu: Color
++    private(set) var modal: Color
++    private(set) var playerOverlay: Color
++    private(set) var divider: Color
++
++    private(set) var primary: Color
++    private(set) var primaryVariant: Color
++    private(set) var onPrimary: Color
++    private(set) var secondary: Color
++    private(set) var secondaryVariant: Color
++    private(set) var onSecondary: Color
++    private(set) var onSecondaryVariant: Color
++
++    private(set) var textPrimary: Color
++    private(set) var textSecondary: Color
++    private(set) var textTertiary: Color
++    private(set) var textDisabled: Color
++    private(set) var textInverse: Color
++
++    private(set) var focusRing: Color
++    private(set) var focusBackground: Color
++    private(set) var focusContent: Color
++    private(set) var focusScrim: Color
++
++    private(set) var rating: Color
++    private(set) var error: Color
++    private(set) var warning: Color
++    private(set) var success: Color
++    private(set) var info: Color
++    private(set) var watched: Color
++    private(set) var unwatched: Color
++    private(set) var cached: Color
++    private(set) var torrent: Color
++    private(set) var premium: Color
++
++    private(set) var border: Color
++    private(set) var borderFocused: Color
++    private(set) var borderMuted: Color
++
++    private(set) var scrim: Color
++    private(set) var imageScrim: Color
++    private(set) var videoControlsScrim: Color
++    private(set) var posterFallback: Color
++
++    private(set) var disabledContainer: Color
++    private(set) var disabledContent: Color
++    private(set) var disabledBorder: Color
++    private(set) var disabledOverlay: Color
++
++    private(set) var glassPanelTop: Color
++    private(set) var glassPanelMiddle: Color
++    private(set) var glassPanelBottom: Color
++    private(set) var glow: Color
++
++    private(set) var sourceTrakt: Color
++    private(set) var sourceTmdb: Color
++    private(set) var sourceImdb: Color
++    private(set) var sourceMdblist: Color
++
++    // Copy the active profile palette. Presentation choices never overwrite synced values.
++    func television(light: Bool, blue: Bool, black: Bool = false, blackPanels: Bool = false) -> Self {
++        var c = self
++        let paper = Color(hex: 0xFFF5F5F7)
++        let ink = Color(hex: 0xFF1D1D1F)
++        let elevated = light ? paper : (blackPanels ? Color.black : Color(hex: 0xFF222225))
++        let card = light ? Color.white : (blackPanels ? Color.black : Color(hex: 0xFF2A2A2C))
++        c.background = light ? .white : (black ? .black : Color(hex: 0xFF171719))
++        c.backgroundElevated = elevated
++        c.backgroundCard = card
++        c.surface = elevated
++        c.surfaceVariant = light ? Color(hex: 0xFFE9E9ED) : Color(hex: 0xFF353538)
++        c.menu = card
++        c.field = elevated
++        c.panel = elevated
++        c.modal = card
++        c.posterFallback = elevated
++        c.textPrimary = light ? ink : .white
++        c.textSecondary = Color(hex: light ? 0xFF424245 : 0xFFCCCCCC)
++        c.textTertiary = Color(hex: light ? 0xFF5C5C60 : 0xFFBEBEC3)
++        c.textInverse = light ? .white : ink
++        c.textDisabled = Color(hex: light ? 0xFF727276 : 0xFF949499)
++        c.disabledContent = c.textDisabled
++        c.disabledContainer = c.surfaceVariant
++        c.border = Color(hex: light ? 0xFFDEDEE1 : 0xFF454549)
++        c.divider = c.border
++        c.borderMuted = c.border.opacity(0.75)
++        if blue {
++            c.secondary = Color(hex: light ? 0xFF0066CC : 0xFF61AFFF)
++            c.secondaryVariant = Color(hex: 0xFF0066CC)
++            c.onSecondary = light ? .white : .black
++            c.onSecondaryVariant = .white
++            c.focusRing = Color(hex: light ? 0xFF0071E3 : 0xFF2997FF)
++        } else if light {
++            c.focusRing = Color(hex: 0xFF0071E3)
++        }
++        c.borderFocused = c.focusRing
++        c.focusBackground = light ? Color(hex: 0xFFDCEEFF) : Color(hex: 0xFF193B5A)
++        c.focusContent = c.textPrimary
++        c.glow = .clear
++        return c
++    }
  
-     static let violet = ThemeColorPalette(
-@@ -239,11 +239,11 @@ struct NuvioColorScheme {
- 
-         textPrimary = NuvioPrimitives.white
-         textSecondary = NuvioPrimitives.neutral400
--        textTertiary = NuvioPrimitives.neutral600
-+        textTertiary = NuvioPrimitives.neutral400
-         textDisabled = NuvioPrimitives.neutral700
-         textInverse = NuvioPrimitives.neutral925
- 
--        focusRing = palette.focusRing
-+        focusRing = NuvioPrimitives.white
-         focusBackground = palette.focusBackground
-         focusContent = NuvioPrimitives.white
-         focusScrim = NuvioPrimitives.black.opacity(0.32)
-@@ -260,7 +260,7 @@ struct NuvioColorScheme {
-         premium = NuvioPrimitives.premium
- 
-         border = NuvioPrimitives.neutral750
--        borderFocused = palette.focusRing
-+        borderFocused = NuvioPrimitives.white
-         borderMuted = NuvioPrimitives.neutral750.opacity(0.58)
- 
-         scrim = NuvioPrimitives.black.opacity(0.62)
+     init(palette: ThemeColorPalette, amoledMode: Bool = false, amoledSurfaces: Bool = false) {
+         let pureBlack = NuvioPrimitives.black
 diff --git a/Sources/DesignSystem/Tokens.swift b/Sources/DesignSystem/Tokens.swift
-index e27c3ee..419a860 100644
+index e27c3ee..3c05f30 100644
 --- a/Sources/DesignSystem/Tokens.swift
 +++ b/Sources/DesignSystem/Tokens.swift
-@@ -195,8 +195,8 @@ struct NuvioPlayerSizes {
+@@ -102,7 +102,7 @@ struct NuvioSpacingTokens {
+     )
+     let rail = NuvioRailSpacing(
+         horizontalPadding: dp(48), verticalPadding: dp(6),
+-        rowGap: dp(24), itemGap: dp(12),
++        rowGap: dp(28), itemGap: dp(20),
+         headerBottom: dp(14), tailPadding: dp(200)
+     )
+     let card = NuvioPanelSpacing(outer: dp(12), inner: dp(16), gap: dp(12), compactGap: dp(8))
+@@ -225,8 +225,8 @@ struct NuvioCardComponentTokens {
+ 
+ struct NuvioRowComponentTokens {
+     let horizontalPadding = dp(48)
+-    let verticalPadding = dp(6)
+-    let itemSpacing = dp(12)
++    let verticalPadding = dp(10)
++    let itemSpacing = dp(20)
+     let titleBottomSpacing = dp(14)
  }
  
- struct NuvioSettingsSizes {
--    let railWidth = dp(260), railItemHeight = dp(56)
--    let workspaceMinWidth = dp(720), rowMinHeight = dp(64)
-+    let railWidth = dp(225), railItemHeight = dp(46)
-+    let workspaceMinWidth = dp(720), rowMinHeight = dp(52)
- }
- 
- struct NuvioSizeTokens {
-@@ -375,8 +375,8 @@ struct NuvioLayoutTokens {
-     let compactSafeVertical = dp(16)
-     let sidebarContentOffset = dp(54)
-     let rowAnchor: CGFloat = 0.42
--    let detailsHeroWidthFraction: CGFloat = 0.62
--    let detailsHeroHeightFraction: CGFloat = 0.72
-+    let detailsHeroWidthFraction: CGFloat = 0.72
-+    let detailsHeroHeightFraction: CGFloat = 0.54
- }
- 
- enum NuvioLayout {
+@@ -269,23 +269,23 @@ struct NuvioSettingsComponentTokens {
+ struct NuvioComponentTokens {
+     let posterCard = NuvioCardComponentTokens(
+         width: dp(126), height: dp(189), cornerRadius: dp(12),
+-        contentPadding: dp(8), focusedBorderWidth: dp(2), focusedScale: 1.02
++        contentPadding: dp(8), focusedBorderWidth: dp(2), focusedScale: 1.045
+     )
+     let backdropCard = NuvioCardComponentTokens(
+         width: dp(320), height: dp(180), cornerRadius: dp(16),
+-        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.02
++        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.045
+     )
+     let collectionCard = NuvioCardComponentTokens(
+         width: dp(320), height: dp(180), cornerRadius: dp(16),
+-        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.02
++        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.045
+     )
+     let continueWatchingCard = NuvioCardComponentTokens(
+         width: dp(260), height: dp(146), cornerRadius: dp(12),
+-        contentPadding: dp(12), focusedBorderWidth: dp(2), focusedScale: 1.02
++        contentPadding: dp(12), focusedBorderWidth: dp(2), focusedScale: 1.045
+     )
+     let episodeCard = NuvioCardComponentTokens(
+         width: dp(320), height: dp(207), cornerRadius: dp(16),
+-        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.02
++        contentPadding: dp(16), focusedBorderWidth: dp(2), focusedScale: 1.045
+     )
+     let row = NuvioRowComponentTokens()
+     let sidebar = NuvioSidebarComponentTokens()
 diff --git a/Sources/DesignSystem/Typography.swift b/Sources/DesignSystem/Typography.swift
-index c9c8a97..bf844a7 100644
+index c9c8a97..8a168e2 100644
 --- a/Sources/DesignSystem/Typography.swift
 +++ b/Sources/DesignSystem/Typography.swift
-@@ -116,10 +116,10 @@ enum NuvioTextStyles {
-     static let displayCompact = NuvioTypography.displayMedium
-     static let headline = NuvioTypography.headlineLarge
-     static let sectionTitle = NuvioTypography.headlineMedium
--    static let cardTitle = NuvioTypography.titleMedium
-+    static let cardTitle = NuvioTypography.titleMedium.with(weight: .semiBold)
-     static let body = NuvioTypography.bodyLarge
-     static let bodyCompact = NuvioTypography.bodyMedium
--    static let metadata = NuvioTypography.labelMedium
-+    static let metadata = NuvioTextStyle(weight: .medium, size: 13, lineHeight: 18, letterSpacing: 0.15)
-     static let badge = NuvioTypography.labelSmall.with(weight: .semiBold, letterSpacing: 0.8)
-     static let button = NuvioTypography.labelLarge.with(weight: .semiBold)
-     static let tab = NuvioTypography.titleSmall.with(weight: .semiBold)
+@@ -94,14 +94,14 @@ struct NuvioTextStyle {
+ // MARK: - Scale (port of buildNuvioTypography)
+ 
+ enum NuvioTypography {
+-    static let displayLarge = NuvioTextStyle(weight: .bold, size: 48, lineHeight: 56, letterSpacing: -0.5)
+-    static let displayMedium = NuvioTextStyle(weight: .bold, size: 36, lineHeight: 44, letterSpacing: 0)
++    static let displayLarge = NuvioTextStyle(weight: .semiBold, size: 40, lineHeight: 44, letterSpacing: -0.5)
++    static let displayMedium = NuvioTextStyle(weight: .semiBold, size: 34, lineHeight: 40, letterSpacing: 0)
+     static let headlineLarge = NuvioTextStyle(weight: .semiBold, size: 28, lineHeight: 36, letterSpacing: 0)
+     static let headlineMedium = NuvioTextStyle(weight: .semiBold, size: 24, lineHeight: 32, letterSpacing: 0)
+     static let titleLarge = NuvioTextStyle(weight: .medium, size: 20, lineHeight: 28, letterSpacing: 0)
+-    static let titleMedium = NuvioTextStyle(weight: .medium, size: 16, lineHeight: 24, letterSpacing: 0.15)
++    static let titleMedium = NuvioTextStyle(weight: .semiBold, size: 16, lineHeight: 22, letterSpacing: -0.2)
+     static let titleSmall = NuvioTextStyle(weight: .medium, size: 14, lineHeight: 20, letterSpacing: 0.1)
+-    static let bodyLarge = NuvioTextStyle(weight: .normal, size: 16, lineHeight: 24, letterSpacing: 0.5)
++    static let bodyLarge = NuvioTextStyle(weight: .normal, size: 17, lineHeight: 25, letterSpacing: -0.25)
+     static let bodyMedium = NuvioTextStyle(weight: .normal, size: 14, lineHeight: 20, letterSpacing: 0.25)
+     static let bodySmall = NuvioTextStyle(weight: .normal, size: 12, lineHeight: 16, letterSpacing: 0.4)
+     static let labelLarge = NuvioTextStyle(weight: .medium, size: 14, lineHeight: 20, letterSpacing: 0.1)
+@@ -130,12 +130,13 @@ enum NuvioTextStyles {
+ // MARK: - Application
+ 
+ private struct NuvioTextStyleModifier: ViewModifier {
++    @AppStorage("tv.appearance.systemType") private var systemType = true
+     @Environment(\.nuvioFont) private var family
+     let style: NuvioTextStyle
+ 
+     func body(content: Content) -> some View {
+         content
+-            .font(style.font(family))
++            .font(systemType ? Font(UIFont.systemFont(ofSize: sp(style.size), weight: style.weight.uiWeight)) : style.font(family))
+             .tracking(style.tracking)
+             .lineSpacing(style.lineSpacing(family))
+     }
+diff --git a/Sources/Features/Calendar/CalendarView.swift b/Sources/Features/Calendar/CalendarView.swift
+index 4c57e53..27c9c6e 100644
+--- a/Sources/Features/Calendar/CalendarView.swift
++++ b/Sources/Features/Calendar/CalendarView.swift
+@@ -83,6 +83,7 @@ struct CalendarView: View {
+         HStack(alignment: .center, spacing: NuvioTheme.spacing.lg) {
+             Text(L10n.text("navigation.calendar"))
+                 .nuvioText(NuvioTextStyles.display)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+             if calendar.isRefreshing {
+                 ProgressView()
+@@ -233,6 +234,7 @@ struct CalendarView: View {
+ 
+ /// One day of the month grid: its number, the posters of up to three series airing, and how many more.
+ private struct CalendarMonthCellView: View {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.nuvioColors) private var colors
+     let cell: CalendarDays.MonthCell
+     let isSelected: Bool
+@@ -247,6 +249,7 @@ private struct CalendarMonthCellView: View {
+                         .nuvioText(NuvioTextStyles.cardTitle)
+                         .foregroundStyle(cell.isToday ? colors.secondary : (cell.inMonth ? colors.textPrimary : colors.textSecondary.opacity(0.5)))
+                     Spacer(minLength: 0)
++                    if isSelected { Image(systemName: "checkmark.circle.fill").foregroundStyle(colors.secondary) }
+                     if cell.overflow > 0 {
+                         Text("+\(cell.overflow)")
+                             .nuvioText(NuvioTextStyles.metadata)
+@@ -270,12 +273,14 @@ private struct CalendarMonthCellView: View {
+             )
+             .overlay(
+                 RoundedRectangle(cornerRadius: dp(10))
+-                    .stroke(cell.isToday ? colors.secondary : (isFocused ? colors.textPrimary.opacity(0.8) : .clear), lineWidth: dp(2))
++                    .stroke(isFocused ? colors.focusRing : (cell.isToday ? colors.secondary : .clear), lineWidth: isFocused ? dp(3) : dp(1))
+             )
+-            .scaleEffect(isFocused ? 1.04 : 1)
+-            .animation(NuvioMotion.quickTween, value: isFocused)
++            .scaleEffect(!reduceMotion && isFocused ? 1.04 : 1)
++            .animation(reduceMotion ? nil : NuvioMotion.quickTween, value: isFocused)
+         }
+         .buttonStyle(.plain)
++        .accessibilityLabel(CalendarDays.date(cell.date).formatted(date: .complete, time: .omitted))
++        .accessibilityAddTraits(isSelected ? .isSelected : [])
+         .focused($isFocused)
+     }
+ }
+diff --git a/Sources/Features/Components/CatalogRowView.swift b/Sources/Features/Components/CatalogRowView.swift
+index 81de803..f366725 100644
+--- a/Sources/Features/Components/CatalogRowView.swift
++++ b/Sources/Features/Components/CatalogRowView.swift
+@@ -7,6 +7,7 @@ struct CatalogRowView: View {
+     @Environment(\.nuvioColors) private var colors
+     @Environment(\.posterMetrics) private var metrics
+     @Environment(\.navigationFeel) private var feel
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ 
+     let title: String
+     var subtitle: String?
+@@ -109,7 +110,7 @@ struct CatalogRowView: View {
+     /// focus engine parked it — the Compose rails keep the focused item at a fixed offset.
+     private func bringIntoView(_ key: String, using scroller: ScrollViewProxy) {
+         let anchor = UnitPoint(x: NuvioTheme.layout.rowAnchor, y: 0.5)
+-        if let animation = feel.scrollAnimation {
++        if !reduceMotion, let animation = feel.scrollAnimation {
+             withAnimation(animation) { scroller.scrollTo(key, anchor: anchor) }
+         } else {
+             scroller.scrollTo(key, anchor: anchor)
+@@ -222,10 +223,12 @@ struct EmptyStateView: View {
+     var body: some View {
+         VStack(spacing: NuvioTheme.spacing.lg) {
+             Image(systemName: systemImage)
++                .accessibilityHidden(true)
+                 .font(.system(size: NuvioTheme.sizes.icons.xl * 1.6))
+                 .foregroundStyle(colors.textTertiary)
+             Text(title)
+                 .nuvioText(NuvioTextStyles.headline)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+             if let message {
+                 Text(message)
+@@ -258,10 +261,12 @@ struct ErrorStateView: View {
+     var body: some View {
+         VStack(spacing: NuvioTheme.spacing.lg) {
+             Image(systemName: "exclamationmark.triangle.fill")
++                .accessibilityHidden(true)
+                 .font(.system(size: NuvioTheme.sizes.icons.xl * 1.4))
+                 .foregroundStyle(colors.error)
+             Text(L10n.text("row.failed", fallback: "Something went wrong"))
+                 .nuvioText(NuvioTextStyles.headline)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+             Text(message)
+                 .nuvioText(NuvioTextStyles.bodyCompact)
+@@ -292,7 +297,8 @@ struct NuvioLoadingView: View {
+             ProgressView()
+                 .progressViewStyle(.circular)
+                 .tint(colors.secondary)
+-                .scaleEffect(1.6)
++                .scaleEffect(1.35)
++                .accessibilityHidden(message != nil)
+             if let message {
+                 Text(message)
+                     .nuvioText(NuvioTextStyles.bodyCompact)
+diff --git a/Sources/Features/Components/ContentCards.swift b/Sources/Features/Components/ContentCards.swift
+index 0744242..02116de 100644
+--- a/Sources/Features/Components/ContentCards.swift
++++ b/Sources/Features/Components/ContentCards.swift
+@@ -35,6 +35,7 @@ struct ContentCard: View {
+     @State private var swallowsNextPress = false
+     @State private var isExpanded = false
+     @State private var logoFailed = false
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @State private var expandTask: Task<Void, Never>?
+ 
+     /// The title with any custom poster applied, used for the artwork and nothing else.
+@@ -285,7 +286,7 @@ struct ContentCard: View {
+     // MARK: Expand timing
+ 
+     private func scheduleExpand() {
+-        guard backdropExpandEnabled, item.backdropUrl != nil else { return }
++        guard !reduceMotion, backdropExpandEnabled, item.backdropUrl != nil else { return }
+         cancelExpand()
+         expandTask = Task {
+             try? await Task.sleep(for: .seconds(max(0, metrics.backdropExpandDelay)))
+diff --git a/Sources/Features/Components/FocusableCard.swift b/Sources/Features/Components/FocusableCard.swift
+index a565596..cc79719 100644
+--- a/Sources/Features/Components/FocusableCard.swift
++++ b/Sources/Features/Components/FocusableCard.swift
+@@ -2,11 +2,10 @@ import SwiftUI
+ 
+ // MARK: - Card button style
+ //
+-// Android TV draws focus as a 2dp ring in the theme's focus colour plus a 1.02 scale and
+-// an 8dp elevation. tvOS's stock `.card` style instead applies Apple's parallax/lift, which
+-// reads nothing like Nuvio — so focus is rendered by hand here to match the Compose code.
++// Keep focus visible even when the viewer disables motion.
+ 
+ struct NuvioCardButtonStyle: ButtonStyle {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.isFocused) private var isFocused
+     @Environment(\.nuvioColors) private var colors
+     @Environment(\.navigationFeel) private var feel
+@@ -27,17 +26,13 @@ struct NuvioCardButtonStyle: ButtonStyle {
+                 }
+             }
+             .scaleEffect(scale(pressed: configuration.isPressed))
+-            .shadow(
+-                color: .black.opacity(elevated && isFocused ? 0.55 : 0),
+-                radius: isFocused ? NuvioTheme.elevations.focused : 0,
+-                y: isFocused ? NuvioTheme.elevations.card : 0
+-            )
+-            .animation(feel.focusAnimation, value: isFocused)
+-            .animation(NuvioMotion.quickTween, value: configuration.isPressed)
++            .animation(reduceMotion ? nil : feel.focusAnimation, value: isFocused)
++            .animation(reduceMotion ? nil : NuvioMotion.quickTween, value: configuration.isPressed)
+     }
+ 
+     private func scale(pressed: Bool) -> CGFloat {
+-        if pressed { return NuvioMotion.pressedScale }
++        if reduceMotion { return 1 }
++        if pressed { return 0.95 }
+         return isFocused ? focusedScale : 1
+     }
+ }
+@@ -45,6 +40,7 @@ struct NuvioCardButtonStyle: ButtonStyle {
+ /// Focus treatment for list rows and settings entries: a filled focus background plus ring,
+ /// mirroring `SettingsDesignSystem`'s row styling rather than the poster card's scale.
+ struct NuvioRowButtonStyle: ButtonStyle {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.isFocused) private var isFocused
+     @Environment(\.nuvioColors) private var colors
+ 
+@@ -65,8 +61,8 @@ struct NuvioRowButtonStyle: ButtonStyle {
+                         lineWidth: NuvioTheme.strokes.focus
+                     )
+             }
+-            .scaleEffect(scaleOnFocus && isFocused ? NuvioFocus.tokens.subtleScale : 1)
+-            .animation(NuvioMotion.focusTween, value: isFocused)
++            .scaleEffect(!reduceMotion && scaleOnFocus && isFocused ? NuvioFocus.tokens.subtleScale : 1)
++            .animation(reduceMotion ? nil : NuvioMotion.focusTween, value: isFocused)
+     }
+ 
+     private var background: Color {
+@@ -78,6 +74,7 @@ struct NuvioRowButtonStyle: ButtonStyle {
+ 
+ /// Pill/chip buttons — hero actions, filter chips, dialog actions.
+ struct NuvioPillButtonStyle: ButtonStyle {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.isFocused) private var isFocused
+     @Environment(\.nuvioColors) private var colors
+ 
+@@ -96,18 +93,18 @@ struct NuvioPillButtonStyle: ButtonStyle {
+                 Capsule(style: .continuous)
+                     .strokeBorder(borderColor, lineWidth: NuvioTheme.strokes.focus)
+             }
+-            .scaleEffect(configuration.isPressed ? NuvioMotion.pressedScale : (isFocused ? NuvioMotion.focusScale : 1))
+-            .animation(NuvioMotion.focusTween, value: isFocused)
+-            .animation(NuvioMotion.quickTween, value: configuration.isPressed)
++            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.95 : (isFocused ? 1.035 : 1)))
++            .animation(reduceMotion ? nil : NuvioMotion.focusTween, value: isFocused)
++            .animation(reduceMotion ? nil : NuvioMotion.quickTween, value: configuration.isPressed)
+     }
+ 
+     private var background: Color {
+         switch emphasis {
+         case .primary:
+-            return isFocused ? colors.focusRing : colors.secondary
++            return colors.secondaryVariant
+         case .secondary:
+             if isFocused { return colors.focusContent }
+-            return selected ? colors.focusBackground : colors.surfaceVariant.opacity(0.85)
++            return selected ? colors.secondaryVariant : colors.backgroundElevated
+         case .ghost:
+             if isFocused { return colors.focusBackground }
+             return selected ? colors.focusBackground.opacity(0.6) : .clear
+@@ -117,17 +114,17 @@ struct NuvioPillButtonStyle: ButtonStyle {
+     private var foreground: Color {
+         switch emphasis {
+         case .primary:
+-            return isFocused ? colors.textInverse : colors.onSecondary
++            return colors.onSecondaryVariant
+         case .secondary:
+-            return isFocused ? colors.textInverse : colors.textPrimary
++            return isFocused ? colors.textInverse : (selected ? colors.onSecondaryVariant : colors.secondary)
+         case .ghost:
+             return isFocused ? colors.focusContent : colors.textSecondary
+         }
+     }
+ 
+     private var borderColor: Color {
+-        if isFocused { return colors.focusRing }
+-        if selected { return colors.secondaryVariant }
++        if isFocused { return colors.textPrimary }
++        if selected || emphasis == .secondary { return colors.secondaryVariant }
+         return .clear
+     }
+ }
+@@ -185,6 +182,7 @@ extension View {
+ 
+ /// Port of `FocusMarqueeText` — titles scroll horizontally only while focused.
+ struct FocusMarqueeText: View {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     let text: String
+     var style: NuvioTextStyle = NuvioTextStyles.cardTitle
+     var color: Color
+@@ -210,7 +208,7 @@ struct FocusMarqueeText: View {
+                             .onChange(of: textProxy.size.width) { _, new in textWidth = new }
+                     }
+                 }
+-                .offset(x: offset)
++                .offset(x: reduceMotion ? 0 : offset)
+                 .frame(width: proxy.size.width, alignment: .leading)
+                 .clipped()
+                 .onAppear { containerWidth = proxy.size.width }
+@@ -221,7 +219,7 @@ struct FocusMarqueeText: View {
+     }
+ 
+     private func animate(_ focused: Bool) {
+-        guard focused, overflow > 1 else {
++        guard !reduceMotion, focused, overflow > 1 else {
+             withAnimation(NuvioMotion.quickTween) { offset = 0 }
+             return
+         }
+@@ -242,6 +240,7 @@ struct FocusMarqueeText: View {
+ /// once to a list whose heights moved under it. The box never changes size; only the text inside
+ /// it does.
+ struct FocusScrollingText: View {
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     let text: String
+     var style: NuvioTextStyle = NuvioTextStyles.metadata
+     var color: Color
+@@ -267,7 +266,7 @@ struct FocusScrollingText: View {
+                         .onChange(of: textProxy.size.height) { _, new in textHeight = new }
+                 }
+             }
+-            .offset(y: offset)
++            .offset(y: reduceMotion ? 0 : offset)
+             .frame(height: boxHeight, alignment: .top)
+             .clipped()
+             .onChange(of: isFocused) { _, focused in animate(focused) }
+@@ -275,7 +274,7 @@ struct FocusScrollingText: View {
+     }
+ 
+     private func animate(_ focused: Bool) {
+-        guard focused, overflow > 1 else {
++        guard !reduceMotion, focused, overflow > 1 else {
+             withAnimation(NuvioMotion.quickTween) { offset = 0 }
+             return
+         }
+diff --git a/Sources/Features/Components/PosterOptions.swift b/Sources/Features/Components/PosterOptions.swift
+index 765c184..8ec95ba 100644
+--- a/Sources/Features/Components/PosterOptions.swift
++++ b/Sources/Features/Components/PosterOptions.swift
+@@ -196,7 +196,7 @@ struct PosterOptionsDialog: View {
+ 
+     var body: some View {
+         ZStack {
+-            Color.black.opacity(0.5)
++            Color.black.opacity(0.68)
+                 .ignoresSafeArea()
+                 .contentShape(Rectangle())
+                 .onTapGesture(perform: onDismiss)
+@@ -211,10 +211,11 @@ struct PosterOptionsDialog: View {
+                 }
+             }
+             .padding(NuvioTheme.spacing.xl)
+-            .frame(width: dp(360), alignment: .leading)
++            .frame(width: dp(390), alignment: .leading)
+             .background(
+                 RoundedRectangle(cornerRadius: NuvioTheme.radii.xl, style: .continuous)
+-                    .fill(colors.backgroundElevated)
++                    .fill(colors.modal)
++                    .overlay { RoundedRectangle(cornerRadius: NuvioTheme.radii.xl).strokeBorder(colors.borderMuted, lineWidth: 1) }
+             )
+         }
+         .focusSection()
+diff --git a/Sources/Features/Detail/CastDetailView.swift b/Sources/Features/Detail/CastDetailView.swift
+index fcbfce7..19a8dc1 100644
+--- a/Sources/Features/Detail/CastDetailView.swift
++++ b/Sources/Features/Detail/CastDetailView.swift
+@@ -88,6 +88,7 @@ struct CastDetailView: View {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.sm) {
+                 Text(model.profile?.name ?? request.name)
+                     .nuvioText(NuvioTextStyles.display)
++                    .accessibilityAddTraits(.isHeader)
+                     .foregroundStyle(colors.textPrimary)
+                     .lineLimit(2)
+ 
+@@ -235,6 +236,7 @@ struct TMDBBrowseView: View {
+             }
+             Text(request.title)
+                 .nuvioText(NuvioTextStyles.display)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+                 .lineLimit(1)
+             Spacer(minLength: 0)
 diff --git a/Sources/Features/Detail/MetaDetailsView.swift b/Sources/Features/Detail/MetaDetailsView.swift
-index 6996137..d2cc75b 100644
+index 6996137..c22729e 100644
 --- a/Sources/Features/Detail/MetaDetailsView.swift
 +++ b/Sources/Features/Detail/MetaDetailsView.swift
-@@ -164,7 +164,7 @@ struct MetaDetailsView: View {
-                         alignment: .bottomLeading
-                     )
+@@ -159,6 +159,7 @@ struct MetaDetailsView: View {
+         ScrollView(.vertical, showsIndicators: false) {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.xxl) {
+                 hero(meta: meta)
++                    .padding(.vertical, dp(14))
                      .frame(
--                        height: size.height * NuvioTheme.layout.detailsHeroHeightFraction,
-+                        minHeight: size.height * NuvioTheme.layout.detailsHeroHeightFraction,
+                         width: size.width * NuvioTheme.layout.detailsHeroWidthFraction,
+                         alignment: .bottomLeading
+@@ -168,6 +169,14 @@ struct MetaDetailsView: View {
                          alignment: .bottomLeading
                      )
                      .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
-@@ -238,14 +238,12 @@ struct MetaDetailsView: View {
-     // MARK: Hero
++                    .background {
++                        LinearGradient(stops: [
++                            .init(color: colors.background.opacity(0.95), location: 0),
++                            .init(color: colors.background.opacity(0.88), location: 0.89),
++                            .init(color: colors.background.opacity(0), location: 1)
++                        ], startPoint: .leading, endPoint: .trailing)
++                    }
++                    .focusSection()
  
-     private func hero(meta: Meta) -> some View {
--        VStack(alignment: .leading, spacing: NuvioTheme.spacing.lg) {
--            Spacer(minLength: 0)
--
-+        VStack(alignment: .leading, spacing: NuvioTheme.spacing.md) {
-             if let logo = meta.logo?.nilIfBlank, !logoFailed {
+                 if meta.type == .series, !model.seasons.isEmpty {
+                     EpisodesSection(
+@@ -245,7 +254,7 @@ struct MetaDetailsView: View {
                  RemoteImage(url: logo, contentMode: .fit, onFailure: { logoFailed = true }) {
                      Color.clear
                  }
 -                .frame(height: dp(110), alignment: .leading)
-+                .frame(height: dp(82), alignment: .leading)
++                .frame(height: dp(84), alignment: .leading)
                  .frame(minWidth: dp(120), maxWidth: dp(320), alignment: .leading)
              } else {
                  Text(meta.name)
-@@ -265,7 +263,7 @@ struct MetaDetailsView: View {
-                 Text(description)
-                     .nuvioText(NuvioTextStyles.bodyCompact)
-                     .foregroundStyle(colors.textSecondary)
--                    .lineLimit(4)
-+                    .lineLimit(3)
-                     .multilineTextAlignment(.leading)
-             }
- 
 diff --git a/Sources/Features/Home/HomeView.swift b/Sources/Features/Home/HomeView.swift
-index 656e085..5bf6f51 100644
+index 656e085..8bbea99 100644
 --- a/Sources/Features/Home/HomeView.swift
 +++ b/Sources/Features/Home/HomeView.swift
-@@ -1,6 +1,8 @@
- import SwiftUI
+@@ -160,8 +160,12 @@ struct HomeRailList: View {
  
- struct HomeView: View {
-+    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
-+    @AppStorage("nuvio.cinematic.useSavedHomeLayout") private var useSavedHomeLayout = false
-     @Environment(\.nuvioColors) private var colors
-     @Environment(AddonStore.self) private var addons
-     @Environment(LibraryStore.self) private var library
-@@ -137,10 +139,14 @@ struct HomeView: View {
+     let model: HomeViewModel
+     var allowsBackdropExpand: Bool = true
++    var claimInitialFocus = true
++    @Environment(\.tvMenuHasFocus) private var menuActive
  
-     @ViewBuilder
-     private var layout: some View {
--        switch settings.layout.selectedLayout {
--        case .modern: ModernHomeContent(model: model)
--        case .classic: ClassicHomeContent(model: model)
--        case .grid: GridHomeContent(model: model)
-+        if usesCinematicNavigation && !useSavedHomeLayout {
-+            ModernHomeContent(model: model)
-+        } else {
-+            switch settings.layout.selectedLayout {
-+            case .modern: ModernHomeContent(model: model)
-+            case .classic: ClassicHomeContent(model: model)
-+            case .grid: GridHomeContent(model: model)
-+            }
+     @FocusState private var focusedCardKey: String?
++    @State private var lastCard: String?
++    @Environment(\.accessibilityReduceMotion) private var reduceRailMotion
+     @State private var didClaimInitialFocus = false
+     @State private var railFocusGeneration = 0
+     /// Bumped when an episode airs, so the rail is worked out again against the new time.
+@@ -249,7 +253,7 @@ struct HomeRailList: View {
+     /// screen scrolls to it first and focus follows once it exists, retried the same way as the
+     /// launch claim below.
+     private func moveFocus(to key: String, using scroller: ScrollViewProxy, scrollingToTop: Bool) {
+-        withAnimation {
++        withAnimation(reduceRailMotion ? nil : .default) {
+             if scrollingToTop {
+                 scroller.scrollTo(Self.topAnchor, anchor: .top)
+             }
+@@ -258,7 +262,7 @@ struct HomeRailList: View {
+         Task { @MainActor in
+             for delay in [50, 150, 250, 400, 600] {
+                 try? await Task.sleep(for: .milliseconds(delay))
+-                if focusedCardKey == key { return }
++                if menuActive || !router.path.isEmpty || focusedCardKey == key { return }
+                 focusedCardKey = key
+             }
          }
+@@ -312,7 +316,16 @@ struct HomeRailList: View {
+                 .onExitCommand(perform: backAction(using: scroller))
+         }
+         // Returning to Home covers a release passed while it was not on screen.
+-        .onAppear { releaseTick += 1 }
++        .onChange(of: focusedCardKey) { _, key in
++            if let key { lastCard = key }
++        }
++        .onAppear {
++            releaseTick += 1
++            if let lastCard, !menuActive, router.path.isEmpty,
++               railKeys.contains(where: { $0.contains(lastCard) }) {
++                focusedCardKey = lastCard
++            }
++        }
+         .task(id: library.nextContinueWatchingRelease()) { await waitForNextRelease() }
      }
- }
-@@ -149,6 +155,7 @@ struct HomeView: View {
  
- /// The rail stack shared by all three home layouts.
- struct HomeRailList: View {
-+    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
-     @Environment(LibraryStore.self) private var library
-     @Environment(CalendarStore.self) private var calendar
-     @Environment(SimklAccountStore.self) private var simkl
-@@ -436,7 +443,7 @@ struct HomeRailList: View {
+@@ -436,7 +449,7 @@ struct HomeRailList: View {
          // sidebar pill — the only focusable view while the catalogs load — keeps focus and the
          // panel stays bloomed open, which is not how the app starts on Android.
          .onChange(of: firstCardKey, initial: true) { _, key in
 -            guard !didClaimInitialFocus, let key else { return }
-+            guard !usesCinematicNavigation, !didClaimInitialFocus, let key else { return }
++            guard claimInitialFocus, !didClaimInitialFocus, let key else { return }
              didClaimInitialFocus = true
              Task { @MainActor in
                  // The card is not registered with the focus engine on the first runloop pass, so
-@@ -464,6 +471,7 @@ struct HomeRailList: View {
- // MARK: - Modern layout (port of ModernHomeContent / ModernHomeHero)
- 
- struct ModernHomeContent: View {
-+    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
-     @Environment(\.nuvioColors) private var colors
-     @Environment(AppSettings.self) private var settings
-     @Environment(\.shellLeadingInset) private var shellLeadingInset
-@@ -520,6 +528,21 @@ struct ModernHomeContent: View {
-                     )
+@@ -453,7 +466,7 @@ struct HomeRailList: View {
+                     try? await Task.sleep(for: .milliseconds(delay))
+                     // Non-nil here means something in the content has focus — the card we asked
+                     // for, or one the viewer has since moved to. Either way, leave it alone.
+-                    guard focusedCardKey == nil else { return }
++                    guard !menuActive, focusedCardKey == nil else { return }
+                     focusedCardKey = key
                  }
+             }
+@@ -508,35 +521,42 @@ struct ModernHomeContent: View {
  
-+                if usesCinematicNavigation {
-+                    // A scrollable hero and shelves, like the approved TV preview. Native
-+                    // focus scrolling reveals the next row without a cramped fixed viewport.
-+                    ScrollView(.vertical, showsIndicators: false) {
-+                        VStack(alignment: .leading, spacing: NuvioTheme.spacing.lg) {
-+                            if showsHero {
-+                                ModernHeroInfo(item: model.heroItem, showsCinematicActions: true)
-+                                    .frame(minHeight: proxy.size.height * 0.38, alignment: .bottomLeading)
-+                                    .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
+     var body: some View {
+         GeometryReader { proxy in
+-            let rowsHeight = showsHero ? rowsViewportHeight(in: proxy.size.height) : proxy.size.height
+-
+-            ZStack(alignment: .topLeading) {
++            let size = proxy.size
++            let rowsHeight = showsHero ? max(size.height * 0.52, rowsViewportHeight(in: size.height)) : size.height
++            let height = size.height - rowsHeight
++            let split = settings.layout.homeBackgroundMode == .normal && !fullScreenBackdrop
++            VStack(alignment: .leading, spacing: 0) {
+                 if showsHero {
+-                    // Back under the menu column and out through the safe margin. The rest of
+-                    // the stack does not move: see `bleedingLeading`.
+-                    heroBackdrop(
+-                        size: proxy.size,
+-                        bleed: shellLeadingInset + proxy.safeAreaInsets.leading
+-                    )
+-                }
+-
+-                VStack(alignment: .leading, spacing: 0) {
+-                    if showsHero {
+-                        ModernHeroInfo(item: model.heroItem)
+-                            .frame(
+-                                height: proxy.size.height - rowsHeight,
+-                                alignment: .bottomLeading
+-                            )
+-                            .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
+-                    }
+-
+-                    ScrollView(.vertical, showsIndicators: false) {
+-                        // The viewport clips, as Android's does: rows scrolled past the top
+-                        // would otherwise paint over the hero they are meant to describe.
+-                        HomeRailList(model: model)
+-                            .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
++                    HStack(spacing: 0) {
++                        ModernHeroInfo(item: model.heroItem, television: true)
++                            .padding(.leading, NuvioTheme.layout.tvSafeHorizontal)
++                            .padding(.trailing, dp(18))
++                            .frame(width: size.width * (split ? 0.48 : 0.58), height: height, alignment: .leading)
++                            .background(colors.background.opacity(split ? 1 : 0.88))
++                        if split {
++                            RemoteImage(url: model.heroItem?.backdropUrl ?? model.heroItem?.poster, contentMode: .fill) {
++                                colors.backgroundCard
 +                            }
-+                            HomeRailList(model: model)
++                            .frame(width: size.width * 0.52, height: height)
++                            .clipped()
++                            .accessibilityHidden(true)
++                            .allowsHitTesting(false)
 +                        }
-+                        .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
-+                    }
-+                } else {
-                 VStack(alignment: .leading, spacing: 0) {
-                     if showsHero {
-                         ModernHeroInfo(item: model.heroItem)
-@@ -538,6 +561,7 @@ struct ModernHomeContent: View {
                      }
-                     .frame(height: rowsHeight)
-                 }
+-                    .frame(height: rowsHeight)
++                    .frame(height: height)
++                    .focusSection()
 +                }
++                ScrollView(.vertical, showsIndicators: false) {
++                    HomeRailList(model: model, claimInitialFocus: !showsHero)
++                        .padding(.top, dp(14))
++                        .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
++                }
++                .frame(height: rowsHeight)
++                .focusSection()
++            }
++            .background {
++                if showsHero && !split {
++                    heroBackdrop(size: size, bleed: shellLeadingInset + proxy.safeAreaInsets.leading)
+                 }
              }
          }
-         .ignoresSafeArea()
-@@ -625,9 +649,14 @@ struct ModernHeroGradient: View {
- 
- /// Port of the hero text column: logo (or title), metadata row, description.
+@@ -627,12 +647,16 @@ struct ModernHeroGradient: View {
  struct ModernHeroInfo: View {
-+    @Environment(\.usesCinematicNavigation) private var usesCinematicNavigation
-+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-+    @Environment(Router.self) private var router
-+    @Environment(LibraryStore.self) private var library
      @Environment(\.nuvioColors) private var colors
      @Environment(AppSettings.self) private var settings
++    @Environment(Router.self) private var router
++    @Environment(LibraryStore.self) private var library
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
      let item: MetaPreview?
-+    var showsCinematicActions = false
++    var television = false
      @State private var logoFailed = false
      @State private var mdbListRatings: MDBListRatings?
  
-@@ -671,13 +700,59 @@ struct ModernHeroInfo: View {
+     var body: some View {
+-        VStack(alignment: .leading, spacing: NuvioTheme.spacing.md) {
++        VStack(alignment: .leading, spacing: television ? dp(7) : NuvioTheme.spacing.md) {
+             Spacer(minLength: 0)
+ 
+             if let item {
+@@ -640,7 +664,7 @@ struct ModernHeroInfo: View {
+ 
+                 let badges = HeroMetaBadges.texts(ageRating: item.ageRating, status: item.status)
+                 if !metaTokens(item).isEmpty || !badges.isEmpty || showsHeroRatings {
+-                    HStack(spacing: NuvioTheme.spacing.md) {
++                    HStack(spacing: television ? dp(6) : NuvioTheme.spacing.md) {
+                         ForEach(Array(metaTokens(item).enumerated()), id: \.offset) { index, token in
+                             if index > 0 {
+                                 Circle()
+@@ -658,26 +682,66 @@ struct ModernHeroInfo: View {
+                             RatingsStrip(ratings: mdbListRatings, maxItems: 3)
+                         }
+                     }
++                    .lineLimit(1)
++                    .minimumScaleFactor(0.8)
+                 }
+ 
+                 if let description = item.description?.nilIfBlank {
+                     AutoScrollingText(
+                         text: description,
+-                        lineLimit: 3,
+-                        isEnabled: settings.layout.heroDescriptionAutoScrollEnabled
++                        lineLimit: television ? 2 : 3,
++                        isEnabled: !reduceMotion && settings.layout.heroDescriptionAutoScrollEnabled
+                     )
+                         .nuvioText(NuvioTextStyles.bodyCompact)
+                         .foregroundStyle(colors.textSecondary)
                          .multilineTextAlignment(.leading)
                          .frame(maxWidth: dp(520), alignment: .leading)
                  }
-+
-+                if showsCinematicActions {
-+                    heroActions(item)
++                if television {
++                    actions(item)
++                    Spacer(minLength: 0)
 +                }
              }
          }
@@ -273,15 +954,13 @@ index 656e085..5bf6f51 100644
          .task(id: heroRatingsRequest) { await loadHeroRatings() }
      }
  
-+    private func heroActions(_ item: MetaPreview) -> some View {
-+        let resume = settings.layout.continueWatchingEnabled
-+            ? library.continueWatching(
-+                threshold: settings.watchedThreshold,
-+                withinDays: settings.tracking.continueWatchingDaysCap,
-+                nextUp: settings.nextUpOptions
-+            ).first(where: { $0.preview.rowKey == item.rowKey })
-+            : nil
-+        return HStack(spacing: NuvioTheme.spacing.md) {
++    private func actions(_ item: MetaPreview) -> some View {
++        let resume = library.continueWatching(
++            threshold: settings.watchedThreshold,
++            withinDays: settings.tracking.continueWatchingDaysCap,
++            nextUp: settings.nextUpOptions
++        ).first { $0.preview.rowKey == item.rowKey }
++        return HStack(spacing: dp(12)) {
 +            if let entry = resume {
 +                Button {
 +                    switch library.selectionTarget(for: entry, action: settings.layout.continueWatchingClickAction) {
@@ -292,330 +971,302 @@ index 656e085..5bf6f51 100644
 +                        router.openStreams(request)
 +                    }
 +                } label: {
-+                    Label(L10n.text("detail.resume", fallback: "Resume"), systemImage: "play.fill")
-+                        .nuvioText(NuvioTextStyles.button)
-+                        .padding(.horizontal, NuvioTheme.spacing.xl)
-+                        .frame(height: NuvioTheme.components.buttonHeight)
++                    Label(entry.isNextUp ? L10n.text("detail.play", fallback: "Play") : L10n.text("detail.resume", fallback: "Resume"), systemImage: "play.fill")
++                        .padding(.horizontal, dp(16)).frame(height: dp(38))
 +                }
 +                .buttonStyle(NuvioPillButtonStyle(emphasis: .primary))
-+                .accessibilityIdentifier("home.hero.resume")
++                .accessibilityHint(item.name)
 +            }
-+
-+            Button {
-+                router.openDetail(item)
-+            } label: {
-+                Label(L10n.text("settings.about.update_view_details", fallback: "View details"), systemImage: "info.circle")
-+                    .nuvioText(NuvioTextStyles.button)
-+                    .padding(.horizontal, NuvioTheme.spacing.xl)
-+                    .frame(height: NuvioTheme.components.buttonHeight)
++            Button { router.openDetail(item) } label: {
++                Text("More info").padding(.horizontal, dp(16)).frame(height: dp(38))
 +            }
 +            .buttonStyle(NuvioPillButtonStyle(emphasis: resume == nil ? .primary : .secondary))
-+            .accessibilityIdentifier("home.hero.details")
++            .accessibilityHint(item.name)
 +        }
-+        .focusSection()
++        .font(.system(size: dp(15), weight: .semibold))
++        .lineLimit(1)
++        .minimumScaleFactor(0.75)
 +    }
 +
      // MARK: MDBList ratings (`mdblist_show_on_hero`)
  
      /// Upstream's `hasMdbListRatings`: the setting is on and the title has any score. They then
-@@ -689,7 +764,7 @@ struct ModernHeroInfo: View {
-     }
+@@ -711,7 +775,14 @@ struct ModernHeroInfo: View {
  
-     private var showsHeroRatings: Bool {
--        hasHeroRatings && (settings.layout.selectedLayout != .modern
-+        hasHeroRatings && ((!showsCinematicActions && settings.layout.selectedLayout != .modern)
-             || settings.layout.homeRatingsVisibility.showsRatings)
-     }
- 
-@@ -715,7 +790,7 @@ struct ModernHeroInfo: View {
+     @ViewBuilder
+     private func titleBlock(_ item: MetaPreview) -> some View {
+-        if let logo = item.logo?.nilIfBlank, !logoFailed {
++        if television {
++            Text(item.name)
++                .font(.system(size: dp(32), weight: .semibold))
++                .lineLimit(1)
++                .minimumScaleFactor(0.62)
++                .foregroundStyle(colors.textPrimary)
++                .accessibilityAddTraits(.isHeader)
++        } else if let logo = item.logo?.nilIfBlank, !logoFailed {
              RemoteImage(url: logo, contentMode: .fit, onFailure: { logoFailed = true }) {
                  Color.clear
              }
--            .frame(height: dp(100), alignment: .leading)
-+            .frame(height: usesCinematicNavigation ? dp(74) : dp(100), alignment: .leading)
-             .frame(minWidth: dp(100), maxWidth: dp(220), alignment: .leading)
-         } else {
-             Text(item.name)
+diff --git a/Sources/Features/Library/LibraryView.swift b/Sources/Features/Library/LibraryView.swift
+index 3211f74..e32056c 100644
+--- a/Sources/Features/Library/LibraryView.swift
++++ b/Sources/Features/Library/LibraryView.swift
+@@ -68,6 +68,7 @@ struct LibraryView: View {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.xl) {
+                 Text(L10n.text("navigation.library"))
+                     .nuvioText(NuvioTextStyles.display)
++                    .accessibilityAddTraits(.isHeader)
+                     .foregroundStyle(colors.textPrimary)
+                     .padding(.horizontal, NuvioTheme.components.row.horizontalPadding)
+ 
+@@ -240,6 +241,7 @@ struct CatalogSeeAllView: View {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.xl) {
+                 Text(request.title)
+                     .nuvioText(NuvioTextStyles.display)
++                    .accessibilityAddTraits(.isHeader)
+                     .foregroundStyle(colors.textPrimary)
+                     .padding(.horizontal, NuvioTheme.components.row.horizontalPadding)
+ 
+diff --git a/Sources/Features/Onboarding/FirstRunView.swift b/Sources/Features/Onboarding/FirstRunView.swift
+index 7a7075b..bf9ac46 100644
+--- a/Sources/Features/Onboarding/FirstRunView.swift
++++ b/Sources/Features/Onboarding/FirstRunView.swift
+@@ -95,6 +95,7 @@ struct FirstRunView: View {
+                 .foregroundStyle(colors.textTertiary)
+             Text(step.title)
+                 .nuvioText(NuvioTextStyles.display)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+             Text(step.subtitle)
+                 .nuvioText(NuvioTextStyles.bodyCompact)
+diff --git a/Sources/Features/Party/PartyView.swift b/Sources/Features/Party/PartyView.swift
+index 749df99..78f45a7 100644
+--- a/Sources/Features/Party/PartyView.swift
++++ b/Sources/Features/Party/PartyView.swift
+@@ -52,6 +52,7 @@ struct PartyView: View {
+         VStack(alignment: .leading, spacing: NuvioTheme.spacing.xs) {
+             Text(L10n.text("party.title", fallback: "Watch party"))
+                 .nuvioText(NuvioTypography.headlineLarge)
++                .accessibilityAddTraits(.isHeader)
+                 .foregroundStyle(colors.textPrimary)
+             Text(L10n.text(
+                 "party.subtitle",
+@@ -283,6 +284,7 @@ struct PartyRoster: View {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.xxs) {
+                 Text(L10n.format("party.code_is", fallback: "Code: %@", party.code))
+                     .nuvioText(NuvioTypography.headlineLarge)
++                    .accessibilityAddTraits(.isHeader)
+                     .foregroundStyle(colors.textPrimary)
+                     .monospaced()
+                     .environment(\.layoutDirection, .leftToRight)
 diff --git a/Sources/Features/Player/PlayerChrome.swift b/Sources/Features/Player/PlayerChrome.swift
-index 04c523f..d8176fa 100644
+index 04c523f..19c27a9 100644
 --- a/Sources/Features/Player/PlayerChrome.swift
 +++ b/Sources/Features/Player/PlayerChrome.swift
-@@ -9,6 +9,7 @@ import UIKit
- /// ±10s on left/right, a scrubber, and track pickers for what the file carries.
- struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
-     @Environment(\.nuvioColors) private var colors
-+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-     @Environment(\.dismiss) private var dismiss
-     @Environment(\.resetFocus) private var resetFocus
-     @Environment(\.scenePhase) private var scenePhase
-@@ -886,6 +887,14 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
-             }
-             progressBar
- 
-+            HStack {
-+                Text(focusedTransportLabel ?? " ")
-+                    .nuvioText(NuvioTextStyles.button)
-+                    .foregroundStyle(.white)
-+                    .lineLimit(1)
-+                    .accessibilityHidden(true)
-+                Spacer()
-+            }
-             HStack(alignment: .center, spacing: 0) {
-                 HStack(spacing: NuvioTheme.spacing.xs) {
-                     transportButtons
-@@ -910,6 +919,31 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
-         .focusSection()
-     }
- 
-+    private var focusedTransportLabel: String? {
-+        switch controlFocus {
-+        case .playPause: return engine.isPaused ? L10n.text("player.play") : L10n.text("player.pause")
-+        case .progress: return L10n.text("player.progress")
-+        case .control(let name):
-+            switch name {
-+            case "next": return L10n.text("player.next_episode")
-+            case "subtitles": return L10n.text("player.subtitles")
-+            case "audio": return L10n.text("player.audio")
-+            case "sources": return L10n.text("player.sources")
-+            case "chapters": return L10n.text("player.chapters")
-+            case "discTitles": return L10n.text("player.disc_titles", fallback: "Disc titles")
-+            case "episodes": return L10n.text("player.episodes")
-+            case "speed": return L10n.text("player.speed")
-+            case "engine": return L10n.text("player.switch_engine")
-+            case "aspect": return L10n.text("player.aspect_ratio")
-+            case "external": return L10n.text("player.open_external")
-+            case "info": return L10n.text("player.stream_information")
-+            case "more": return showsMoreActions ? L10n.text("player.close_more_actions") : L10n.text("player.more_actions")
-+            default: return nil
-+            }
-+        case .sink, nil: return nil
-+        }
-+    }
-+
-     @ViewBuilder
-     private var transportButtons: some View {
-         controlButton(
-@@ -1022,8 +1056,13 @@ struct PlayerChrome<Engine: PlayerEngineSurface, Surface: View>: View {
-                 chapterMarks(width: proxy.size.width)
-             }
-         }
--        .frame(height: controlFocus == .progress ? NuvioTheme.spacing.md : NuvioTheme.spacing.sm)
--        .animation(NuvioMotion.focusTween, value: controlFocus)
-+        .frame(height: NuvioTheme.spacing.md)
-+        .overlay {
-+            if controlFocus == .progress {
-+                Capsule().strokeBorder(.white, lineWidth: dp(2))
-+            }
-+        }
-+        .animation(reduceMotion ? nil : NuvioMotion.focusTween, value: controlFocus)
-         .focusable(controlsInteractable)
-         .focused($controlFocus, equals: .progress)
-         .prefersDefaultFocus(preferredFocus == .progress, in: playerFocus)
-@@ -2153,12 +2192,13 @@ private extension MoveCommandDirection {
+@@ -2152,13 +2152,16 @@ private extension MoveCommandDirection {
+ /// when it takes focus.  `NuvioRowButtonStyle` tints and lifts instead, which is right on a
  /// settings row and wrong over a moving picture, where the only reliable contrast is the disc.
  private struct PlayerControlButtonStyle: ButtonStyle {
-     @Environment(\.isFocused) private var isFocused
 +    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @Environment(\.isFocused) private var isFocused
  
      func makeBody(configuration: Configuration) -> some View {
          configuration.label
              .foregroundStyle(isFocused ? .black : .white)
 -            .background(Circle().fill(isFocused ? Color.white : .clear))
 -            .animation(NuvioMotion.focusTween, value: isFocused)
-+            .background(RoundedRectangle(cornerRadius: dp(8)).fill(isFocused ? Color.white : Color.white.opacity(0.12)))
++            .background(Circle().fill(isFocused ? Color.white : Color.black.opacity(0.58)))
++            .overlay { Circle().strokeBorder(Color.white.opacity(isFocused ? 1 : 0.36), lineWidth: dp(1)) }
++            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.95 : (isFocused ? 1.06 : 1)))
 +            .animation(reduceMotion ? nil : NuvioMotion.focusTween, value: isFocused)
      }
  }
  
+diff --git a/Sources/Features/Search/DiscoverView.swift b/Sources/Features/Search/DiscoverView.swift
+index 0c706ae..caeeac6 100644
+--- a/Sources/Features/Search/DiscoverView.swift
++++ b/Sources/Features/Search/DiscoverView.swift
+@@ -151,6 +151,7 @@ struct DiscoverView: View {
+             VStack(alignment: .leading, spacing: NuvioTheme.spacing.xl) {
+                 Text(L10n.text("navigation.discover"))
+                     .nuvioText(NuvioTextStyles.display)
++                    .accessibilityAddTraits(.isHeader)
+                     .foregroundStyle(colors.textPrimary)
+                     .padding(.horizontal, NuvioTheme.components.row.horizontalPadding)
+ 
+@@ -324,11 +325,12 @@ struct NuvioChip: View {
+ 
+     var body: some View {
+         Button(action: action) {
+-            Text(label)
+-                .nuvioText(NuvioTextStyles.tab)
+-                .lineLimit(1)
+-                .padding(.horizontal, NuvioTheme.spacing.lg)
+-                .frame(height: NuvioTheme.components.chipHeight * 1.4)
++            HStack(spacing: dp(6)) {
++                if isSelected { Image(systemName: "checkmark").accessibilityHidden(true) }
++                Text(label).nuvioText(NuvioTextStyles.tab).lineLimit(1)
++            }
++            .padding(.horizontal, NuvioTheme.spacing.lg)
++            .frame(height: max(dp(36), NuvioTheme.components.chipHeight * 1.4))
+         }
+         .buttonStyle(NuvioPillButtonStyle(emphasis: .secondary, selected: isSelected))
+         .accessibilityAddTraits(isSelected ? .isSelected : [])
+diff --git a/Sources/Features/Search/SearchView.swift b/Sources/Features/Search/SearchView.swift
+index f742102..da31a24 100644
+--- a/Sources/Features/Search/SearchView.swift
++++ b/Sources/Features/Search/SearchView.swift
+@@ -235,8 +235,8 @@ struct SearchView: View {
+                     .padding(.horizontal, NuvioTheme.spacing.xl)
+                     .padding(.vertical, NuvioTheme.spacing.md)
+                     .background {
+-                        RoundedRectangle(cornerRadius: NuvioTheme.shapes.field, style: .continuous)
+-                            .fill(colors.field)
++                        Capsule().fill(colors.field)
++                            .overlay { Capsule().strokeBorder(focusedTop == .field ? colors.focusRing : colors.borderMuted, lineWidth: focusedTop == .field ? NuvioTheme.strokes.focus : 1) }
+                     }
+                     .frame(maxWidth: dp(560))
+                     .padding(.horizontal, NuvioTheme.components.row.horizontalPadding)
+@@ -278,6 +278,7 @@ struct SearchView: View {
+     private var header: some View {
+         Text(L10n.text("navigation.search"))
+             .nuvioText(NuvioTextStyles.display)
++            .accessibilityAddTraits(.isHeader)
+             .foregroundStyle(colors.textPrimary)
+             .padding(.horizontal, NuvioTheme.components.row.horizontalPadding)
+     }
 diff --git a/Sources/Features/Settings/SettingsView.swift b/Sources/Features/Settings/SettingsView.swift
-index dbc9a14..82d4925 100644
+index dbc9a14..a2ad3fb 100644
 --- a/Sources/Features/Settings/SettingsView.swift
 +++ b/Sources/Features/Settings/SettingsView.swift
-@@ -307,17 +307,21 @@ struct SettingsView: View {
-                         .contentShape(Rectangle())
-                     }
-                     .buttonStyle(NuvioRowButtonStyle(
--                        cornerRadius: NuvioTheme.radii.full,
-+                        cornerRadius: dp(9),
+@@ -23,8 +23,9 @@ struct SettingsCard<Content: View>: View {
+             .padding(NuvioTheme.components.settings.workspacePadding)
+             .frame(maxWidth: .infinity, alignment: .leading)
+             .background {
+-                RoundedRectangle(cornerRadius: NuvioTheme.components.settings.containerRadius, style: .continuous)
++                RoundedRectangle(cornerRadius: dp(12), style: .continuous)
+                     .fill(colors.backgroundCard)
++                    .overlay { RoundedRectangle(cornerRadius: dp(12), style: .continuous).strokeBorder(colors.borderMuted, lineWidth: 1) }
+             }
+             if let footnote {
+                 Text(footnote)
+@@ -311,6 +312,7 @@ struct SettingsView: View {
                          selected: section == item,
                          scaleOnFocus: false
                      ))
-                     .accessibilityIdentifier("settings.section.\(item.rawValue)")
 +                    .accessibilityAddTraits(section == item ? .isSelected : [])
+                     .accessibilityIdentifier("settings.section.\(item.rawValue)")
                  }
              }
-             .padding(.bottom, NuvioTheme.spacing.xxxl)
-         }
-         .scrollClipDisabled()
-         .frame(width: NuvioTheme.sizes.settings.railWidth, alignment: .leading)
-+        .overlay(alignment: .trailing) {
-+            Rectangle().fill(colors.borderMuted).frame(width: dp(1)).accessibilityHidden(true)
-+        }
-         .focusSection()
-     }
- 
-@@ -391,6 +395,10 @@ struct SettingsView: View {
+@@ -391,6 +393,7 @@ struct SettingsView: View {
      private var workspace: some View {
          ScrollView(.vertical, showsIndicators: false) {
              VStack(alignment: .leading, spacing: NuvioTheme.components.settings.rowGap) {
-+                Text(section.title)
-+                    .nuvioText(NuvioTextStyles.headline)
-+                    .foregroundStyle(colors.textPrimary)
-+                    .accessibilityAddTraits(.isHeader)
++                Text(section.title).nuvioText(NuvioTextStyles.headline).accessibilityAddTraits(.isHeader)
                  sectionContent
              }
              .padding(.bottom, NuvioTheme.spacing.rail.tailPadding)
-@@ -648,6 +656,9 @@ private struct ThemeSwatch: View {
- // MARK: - Layout (port of LayoutSettingsScreen)
+@@ -443,6 +446,9 @@ struct AboutView: View {
+ // MARK: - Appearance (port of ThemeSettingsScreen)
  
- struct LayoutSettingsContent: View {
-+    @AppStorage("nuvio.cinematic.useLegacySidebar") private var useLegacySidebar = false
-+    @AppStorage("nuvio.cinematic.useSavedHomeLayout") private var useSavedHomeLayout = false
-+    @AppStorage("nuvio.cinematic.autoHideNavigation") private var autoHideNavigation = true
+ struct ThemeSettingsContent: View {
++    @AppStorage("tv.appearance.light") private var light = false
++    @AppStorage("tv.appearance.blue") private var blue = true
++    @AppStorage("tv.appearance.systemType") private var systemType = true
      @Environment(\.nuvioColors) private var colors
      @Environment(AppSettings.self) private var settings
      @Environment(Router.self) private var router
-@@ -657,19 +668,26 @@ struct LayoutSettingsContent: View {
+@@ -452,6 +458,11 @@ struct ThemeSettingsContent: View {
+         @Bindable var app = settings.app
  
          VStack(alignment: .leading, spacing: NuvioTheme.components.settings.rowGap) {
-             SettingsCard(title: L10n.text("settings.layout.home_layout", fallback: "Home layout")) {
-+                SettingsToggle(
-+                    title: "Use saved Home layout",
-+                    subtitle: "Off uses the new cinematic Home. On restores your previous layout.",
-+                    systemImage: "rectangle.grid.2x2",
-+                    isOn: $useSavedHomeLayout
-+                )
-                 ForEach(HomeLayout.allCases) { option in
-                     SettingsRow(
-                         title: option.displayName,
-                         subtitle: option.summary,
-                         systemImage: icon(for: option),
-                         trailing: {
--                            Image(systemName: layout.selectedLayout == option ? "checkmark.circle.fill" : "circle")
-+                            Image(systemName: ((useSavedHomeLayout || useLegacySidebar) ? layout.selectedLayout : .modern) == option ? "checkmark.circle.fill" : "circle")
-                                 .font(.system(size: NuvioTheme.sizes.icons.md))
--                                .foregroundStyle(layout.selectedLayout == option ? colors.secondary : colors.textTertiary)
-+                                .foregroundStyle(((useSavedHomeLayout || useLegacySidebar) ? layout.selectedLayout : .modern) == option ? colors.secondary : colors.textTertiary)
-                         },
-                         action: {
-                             layout.selectedLayout = option
-                             layout.hasChosenLayout = true
-+                            useSavedHomeLayout = option != .modern
++            SettingsCard(title: L10n.text("settings.appearance")) {
++                SettingsToggle(title: "Light mode", subtitle: "Off uses dark mode. Video controls stay dark.", systemImage: "sun.max", isOn: $light)
++                SettingsToggle(title: "Blue accent", subtitle: "Turn off to use the profile accent below.", systemImage: "paintpalette", isOn: $blue)
++                SettingsToggle(title: "System typeface", subtitle: "Turn off to use the profile typeface below.", systemImage: "textformat", isOn: $systemType)
++            }
+             SettingsCard(title: L10n.text("settings.appearance.accent_theme", fallback: "Accent theme")) {
+                 ScrollView(.horizontal, showsIndicators: false) {
+                     HStack(spacing: NuvioTheme.spacing.md) {
+@@ -459,8 +470,8 @@ struct ThemeSettingsContent: View {
+                             ThemeSwatch(
+                                 theme: theme,
+                                 accentHex: app.customThemeAccentHex,
+-                                isSelected: app.theme == theme,
+-                                action: { app.theme = theme }
++                                isSelected: !blue && app.theme == theme,
++                                action: { app.theme = theme; blue = false }
+                             )
                          }
+                     }
+@@ -486,13 +497,13 @@ struct ThemeSettingsContent: View {
+                 ForEach(AppFont.allCases) { font in
+                     SettingsRow(
+                         title: font.displayName,
+-                        subtitle: font == app.font ? L10n.text("settings.appearance.currently_in_use", fallback: "Currently in use") : nil,
++                        subtitle: !systemType && font == app.font ? L10n.text("settings.appearance.currently_in_use", fallback: "Currently in use") : nil,
+                         trailing: {
+                             Image(systemName: app.font == font ? "checkmark.circle.fill" : "circle")
+                                 .font(.system(size: NuvioTheme.sizes.icons.md))
+                                 .foregroundStyle(app.font == font ? colors.secondary : colors.textTertiary)
+                         },
+-                        action: { app.font = font }
++                        action: { app.font = font; systemType = false }
                      )
                  }
-@@ -702,18 +720,34 @@ struct LayoutSettingsContent: View {
+             }
+@@ -701,16 +712,16 @@ struct LayoutSettingsContent: View {
+                 )
              }
  
-             SettingsCard(title: L10n.text("settings.section.sidebar", fallback: "Sidebar")) {
+-            SettingsCard(title: L10n.text("settings.section.sidebar", fallback: "Sidebar")) {
 -                SettingsToggle(title: L10n.text("settings.layout.modern_sidebar", fallback: "Modern sidebar"), systemImage: "sidebar.leading", isOn: $layout.modernSidebarEnabled)
--                SettingsOptionRow(
++            SettingsCard(title: "Navigation", footnote: "Move up from the top of a screen to open the menu. Move down to return to the content.") {
++                SettingsToggle(title: "Translucent menu", systemImage: "menubar.rectangle", isOn: $layout.modernSidebarEnabled)
+                 SettingsOptionRow(
 -                    title: L10n.text("settings.layout.glass_blur", fallback: "Modern Sidebar Blur"),
--                    subtitle: layout.modernSidebarGlass.summary,
--                    selection: $layout.modernSidebarGlass
--                )
--                SettingsOptionRow(
++                    title: "Menu glass",
+                     subtitle: layout.modernSidebarGlass.summary,
+                     selection: $layout.modernSidebarGlass
+                 )
+                 SettingsOptionRow(
 -                    title: L10n.text("settings.layout.sidebar_when_closed", fallback: "Sidebar when closed"),
 -                    subtitle: L10n.text("settings.layout.sidebar_when_closed_subtitle", fallback: "Hidden: full-width content, move left from the edge to open the menu"),
--                    selection: $layout.sidebarCollapsedStyle
-+                SettingsToggle(
-+                    title: "Use legacy sidebar",
-+                    subtitle: "Off uses the new top navigation. On restores your previous sidebar.",
-+                    systemImage: "sidebar.leading",
-+                    isOn: $useLegacySidebar
++                    title: "Sidebar on other devices",
++                    subtitle: "Apple TV always hides the menu when focus leaves it.",
+                     selection: $layout.sidebarCollapsedStyle
                  )
--                SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
-+                if !useLegacySidebar {
-+                    SettingsToggle(
-+                        title: "Auto-hide top navigation",
-+                        subtitle: "Show the menu when focused. Keep it visible by turning this off.",
-+                        systemImage: "rectangle.topthird.inset.filled",
-+                        isOn: $autoHideNavigation
-+                    )
-+                }
-+                if useLegacySidebar {
-+                    SettingsToggle(title: L10n.text("settings.layout.modern_sidebar", fallback: "Modern sidebar"), systemImage: "sidebar.leading", isOn: $layout.modernSidebarEnabled)
-+                    SettingsOptionRow(
-+                        title: L10n.text("settings.layout.glass_blur", fallback: "Modern Sidebar Blur"),
-+                        subtitle: layout.modernSidebarGlass.summary,
-+                        selection: $layout.modernSidebarGlass
-+                    )
-+                    SettingsOptionRow(
-+                        title: L10n.text("settings.layout.sidebar_when_closed", fallback: "Sidebar when closed"),
-+                        subtitle: L10n.text("settings.layout.sidebar_when_closed_subtitle", fallback: "Hidden: full-width content, move left from the edge to open the menu"),
-+                        selection: $layout.sidebarCollapsedStyle
-+                    )
-+                    SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
-+                }
-             }
- 
-             SettingsCard(
-diff --git a/Sources/Features/Shell/CinematicNavigationScaffold.swift b/Sources/Features/Shell/CinematicNavigationScaffold.swift
+                 SettingsToggle(title: L10n.text("settings.layout.glass_side_panels", fallback: "Glass side panels"), isOn: $layout.glassSidePanelEnabled)
+diff --git a/Sources/Features/Shell/TelevisionShell.swift b/Sources/Features/Shell/TelevisionShell.swift
 new file mode 100644
-index 0000000..40107dd
+index 0000000..2caf393
 --- /dev/null
-+++ b/Sources/Features/Shell/CinematicNavigationScaffold.swift
-@@ -0,0 +1,190 @@
++++ b/Sources/Features/Shell/TelevisionShell.swift
+@@ -0,0 +1,154 @@
 +import SwiftUI
 +
-+/// The modern shell uses a focus-revealed top navigation bar. The existing classic and hidden
-+/// sidebar modes are retained when explicitly selected in Layout settings.
-+struct AdaptiveNavigationScaffold<Content: View>: View {
-+    // Do not inherit the Android sidebar flags: existing and synced preferences
-+    // must not silently opt this installation out of the new tvOS interface.
-+    @AppStorage("nuvio.cinematic.useLegacySidebar") private var useLegacySidebar = false
-+    @ViewBuilder var content: Content
-+
-+    var body: some View {
-+        if !useLegacySidebar {
-+            CinematicNavigationScaffold { content }
-+        } else {
-+            SidebarScaffold { content }
-+        }
-+    }
-+}
-+
-+private struct CinematicNavigationKey: EnvironmentKey {
-+    static let defaultValue = false
-+}
-+
-+extension EnvironmentValues {
-+    var usesCinematicNavigation: Bool {
-+        get { self[CinematicNavigationKey.self] }
-+        set { self[CinematicNavigationKey.self] = newValue }
-+    }
-+}
-+
-+/// Native tvOS focus sections, not a directional-key interceptor. Nav and content stay
-+/// mounted and enabled while the user moves focus, including while catalogs are loading.
-+private struct CinematicNavigationScaffold<Content: View>: View {
-+    @Environment(\.nuvioColors) private var colors
-+    @Environment(AppSettings.self) private var settings
-+    @Environment(Router.self) private var router
-+    @Environment(ProfileStore.self) private var profiles
-+    @Environment(\.resetFocus) private var resetFocus
-+    @Namespace private var shellFocus
-+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-+    @AppStorage("nuvio.cinematic.autoHideNavigation") private var autoHideNavigation = true
-+
-+    private enum NavigationFocus: Hashable {
++/// The buttons participate in native directional focus at the top edge. Only their
++/// labels and background change visibility. There is no overlay gesture recognizer.
++struct TelevisionShell<Content: View>: View {
++    private enum Target: Hashable {
 +        case tab(RootTab)
 +        case profile
 +    }
 +
-+    @FocusState private var navigationFocus: NavigationFocus?
-+
-+    // Keep an actual focus target in the same position while hiding its artwork.
-+    // In particular, do not use opacity(0), hidden(), or disabled() on a button
-+    // or the complete focus section: the tvOS focus engine can skip those views.
-+    private var showsNavigation: Bool {
-+        !autoHideNavigation || voiceOverEnabled || navigationFocus != nil
-+            || !router.contentHasFocusableViews
-+    }
-+
++    @Environment(Router.self) private var router
++    @Environment(ProfileStore.self) private var profiles
++    @Environment(AppSettings.self) private var settings
++    @Environment(\.resetFocus) private var resetFocus
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
++    @Environment(\.nuvioColors) private var colors
++    @Namespace private var scope
++    @FocusState private var target: Target?
++    @AccessibilityFocusState private var spoken: Target?
++    @State private var wantsContent = true
 +    @ViewBuilder var content: Content
 +
++    private var visible: Bool { target != nil || spoken != nil }
 +    private var tabs: [RootTab] {
 +        RootTab.allCases.filter { tab in
 +            switch tab {
@@ -627,310 +1278,251 @@ index 0000000..40107dd
 +    }
 +
 +    var body: some View {
-+        VStack(spacing: 0) {
-+            navigation
-+                .focusSection()
-+                .zIndex(1)
-+
-+            content
-+                .frame(maxWidth: .infinity, maxHeight: .infinity)
-+                .environment(\.shellLeadingInset, 0)
-+                .environment(\.shellRailTrailingEdge, 0)
-+                .environment(\.usesCinematicNavigation, true)
-+                .focusSection()
-+                .prefersDefaultFocus(in: shellFocus)
-+        }
-+        .background(colors.background)
-+        .focusScope(shellFocus)
-+        .ignoresSafeArea(edges: .horizontal)
++        content
++            .frame(maxWidth: .infinity, maxHeight: .infinity)
++            .environment(\.shellLeadingInset, 0)
++            .environment(\.shellRailTrailingEdge, 0)
++            .environment(\.tvMenuHasFocus, visible)
++            .focusSection()
++            .prefersDefaultFocus(in: scope)
++            .overlay(alignment: .top) { menu }
++            .background(colors.background)
++            .focusScope(scope)
++            .ignoresSafeArea(edges: .horizontal)
++            .onChange(of: router.contentHasFocusableViews) { _, ready in
++                if ready && wantsContent { handOff() }
++            }
++            .onChange(of: router.selectedTab) { _, _ in handOff() }
++            .onChange(of: target) { old, new in
++                if old != nil || new != nil { wantsContent = false }
++            }
 +    }
 +
-+    private var navigation: some View {
-+        HStack(spacing: dp(12)) {
-+            HStack(spacing: dp(7)) {
-+                Image(systemName: "play.square.stack.fill")
-+                    .font(.system(size: dp(20), weight: .semibold))
-+                    .foregroundStyle(colors.secondary)
-+                    .accessibilityHidden(true)
-+                Text("Nuvio")
-+                    .font(.system(size: dp(23), weight: .bold))
-+                    .foregroundStyle(colors.textPrimary)
-+            }
-+            .fixedSize()
-+            .opacity(showsNavigation ? 1 : 0)
-+            .accessibilityHidden(true)
-+            .padding(.trailing, dp(12))
++    private func handOff() {
++        wantsContent = true
++        Task { @MainActor in
++            await Task.yield()
++            guard wantsContent, router.path.isEmpty, router.playback == nil,
++                  router.posterOptions == nil, router.contentHasFocusableViews else { return }
++            resetFocus(in: scope)
++            wantsContent = false
++        }
++    }
 +
-+            ForEach(tabs) { tab in
++    private var menu: some View {
++        HStack(spacing: dp(8)) {
++            ForEach(tabs, id: \.self) { tab in
 +                Button {
++                    if router.selectedTab == tab { handOff() }
 +                    router.select(tab)
-+                    // Deliberate user activation is the only time the shell requests a
-+                    // focus reset. If the screen has no candidate, DOWN remains available
-+                    // as soon as the content appears; the nav is never disabled.
-+                    Task { @MainActor in
-+                        await Task.yield()
-+                        guard router.selectedTab == tab, router.contentHasFocusableViews,
-+                              router.path.isEmpty, router.playback == nil else { return }
-+                        resetFocus(in: shellFocus)
-+                    }
 +                } label: {
 +                    Text(tab.title)
 +                        .font(.system(size: dp(15), weight: .semibold))
 +                        .lineLimit(1)
-+                        .minimumScaleFactor(0.65)
-+                        .padding(.horizontal, dp(9))
++                        .minimumScaleFactor(0.72)
 +                        .frame(maxWidth: .infinity)
-+                        .frame(height: dp(40))
++                        .frame(height: dp(38))
++                        .contentShape(Rectangle())
 +                }
-+                .buttonStyle(CinematicNavStyle(selected: router.selectedTab == tab, visible: showsNavigation))
++                .buttonStyle(TVMenuStyle(visible: visible, selected: router.selectedTab == tab))
 +                .focusEffectDisabled()
-+                .focused($navigationFocus, equals: .tab(tab))
++                .focused($target, equals: .tab(tab))
++                .accessibilityFocused($spoken, equals: .tab(tab))
 +                .accessibilityLabel(tab.title)
 +                .accessibilityAddTraits(router.selectedTab == tab ? .isSelected : [])
 +                .accessibilityIdentifier("sidebar.tab.\(tab.rawValue)")
 +            }
-+
-+            // Keep the real profile chooser reachable, including restricted profiles.
-+            if let active = profiles.activeProfile {
-+                Button(action: { profiles.requestSelection() }) {
-+                    ProfileAvatar(profile: active, diameter: dp(30))
-+                        .opacity(showsNavigation ? 1 : 0)
-+                        .frame(width: dp(47), height: dp(40))
++            if let profile = profiles.activeProfile {
++                Button { profiles.requestSelection() } label: {
++                    ProfileAvatar(profile: profile, diameter: dp(28))
++                        .opacity(visible ? 1 : 0)
++                        .frame(width: dp(44), height: dp(38))
++                        .contentShape(Rectangle())
 +                }
-+                .buttonStyle(CinematicNavStyle(selected: false, visible: showsNavigation))
++                .buttonStyle(TVMenuStyle(visible: visible, selected: false))
 +                .focusEffectDisabled()
-+                .focused($navigationFocus, equals: .profile)
++                .focused($target, equals: .profile)
++                .accessibilityFocused($spoken, equals: .profile)
 +                .accessibilityLabel(L10n.text("shell.switch_profile", fallback: "Switch profile"))
-+                .accessibilityValue(active.name)
++                .accessibilityValue(profile.name)
 +                .accessibilityIdentifier("navigation.profile")
 +            }
 +        }
 +        .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
-+        .padding(.vertical, dp(8))
-+        .background(showsNavigation ? colors.backgroundElevated : Color.clear)
-+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: showsNavigation)
++        .padding(.vertical, dp(7))
++        .background {
++            if visible {
++                if reduceTransparency || !settings.layout.modernSidebarEnabled || !settings.layout.modernSidebarBlurEnabled {
++                    Color.black.ignoresSafeArea(edges: .top)
++                } else {
++                    Rectangle().fill(.ultraThinMaterial)
++                        .overlay(Color.black.opacity(settings.layout.modernSidebarGlass == .dark ? 0.78 : 0.62))
++                        .ignoresSafeArea(edges: .top)
++                }
++            }
++        }
++        .focusSection()
++        .disabled(!router.contentHasFocusableViews)
++        .onExitCommand(perform: visible ? { handOff() } : nil)
++        .animation(reduceMotion || !visible ? nil : .easeOut(duration: 0.14), value: visible)
 +    }
 +}
 +
-+/// Focus and selection are visibly different even with a monochrome theme. No scale
-+/// animation is required to understand either state.
-+private struct CinematicNavStyle: ButtonStyle {
++private struct TVMenuStyle: ButtonStyle {
 +    @Environment(\.isFocused) private var focused
-+    @Environment(\.nuvioColors) private var colors
-+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-+    let selected: Bool
 +    let visible: Bool
++    let selected: Bool
 +
 +    func makeBody(configuration: Configuration) -> some View {
-+        let shape = RoundedRectangle(cornerRadius: dp(8), style: .continuous)
-+        let show = visible || focused
-+        return configuration.label
-+            .foregroundStyle(show ? (focused ? Color.black : colors.textPrimary) : Color.clear)
-+            .background {
-+                shape.fill(focused ? Color.white : (show && selected ? colors.surfaceVariant : Color.clear))
-+            }
-+            .overlay {
-+                if focused {
-+                    shape.strokeBorder(Color.white, lineWidth: dp(2))
-+                }
-+            }
++        configuration.label
++            .foregroundStyle(focused ? Color.black : (visible ? Color.white : Color.clear))
++            .background(Capsule().fill(focused ? Color.white : Color.clear))
 +            .overlay(alignment: .bottom) {
-+                if show && selected {
-+                    Capsule()
-+                        .fill(focused ? Color.black : colors.secondary)
-+                        .frame(width: dp(14), height: dp(2))
-+                        .padding(.bottom, dp(3))
-+                        .accessibilityHidden(true)
++                if visible && selected {
++                    Capsule().fill(focused ? Color.black : Color.white)
++                        .frame(width: dp(14), height: dp(2)).padding(.bottom, dp(3))
 +                }
 +            }
-+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: focused)
++            .contentShape(Rectangle())
++    }
++}
++
++private struct TVMenuFocusKey: EnvironmentKey {
++    static let defaultValue = false
++}
++
++extension EnvironmentValues {
++    var tvMenuHasFocus: Bool {
++        get { self[TVMenuFocusKey.self] }
++        set { self[TVMenuFocusKey.self] = newValue }
 +    }
 +}
 diff --git a/Sources/Features/Streams/StreamsView.swift b/Sources/Features/Streams/StreamsView.swift
-index 9abf796..292e506 100644
+index 9abf796..f37a8f2 100644
 --- a/Sources/Features/Streams/StreamsView.swift
 +++ b/Sources/Features/Streams/StreamsView.swift
-@@ -660,16 +660,18 @@ struct StreamsView: View {
-                 .transition(.opacity)
-             } else {
-                 GeometryReader { proxy in
--                    HStack(spacing: 0) {
--                        sourceContext
--                            .frame(width: proxy.size.width * 0.40)
--
-+                    let gap = NuvioTheme.spacing.xl
-+                    let width = max(0, proxy.size.width - 2 * NuvioTheme.layout.tvSafeHorizontal - gap)
-+                    HStack(spacing: gap) {
-                         sourcePicker
--                            .frame(width: proxy.size.width * 0.60)
--                            .padding(.top, NuvioTheme.layout.tvSafeVertical)
--                            .padding(.trailing, NuvioTheme.layout.tvSafeHorizontal)
--                            .padding(.bottom, NuvioTheme.layout.tvSafeVertical)
-+                            .frame(width: width * 0.72)
-+                            .focusSection()
-+
-+                        sourceContext
-+                            .frame(width: width * 0.28)
-                     }
-+                    .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
-+                    .padding(.vertical, NuvioTheme.layout.tvSafeVertical)
-                 }
-             }
-         }
-@@ -765,7 +767,7 @@ struct StreamsView: View {
-             // it says the same thing twice and costs the panel a third of its height.
-             if let logo = request.logo?.nilIfBlank {
-                 RemoteImage(url: logo, contentMode: .fit) { Color.clear }
--                    .frame(maxWidth: dp(420), maxHeight: dp(150))
-+                    .frame(maxWidth: dp(300), maxHeight: dp(95))
-                     .accessibilityLabel(request.title)
-             } else {
-                 Text(request.title)
-@@ -797,7 +799,7 @@ struct StreamsView: View {
-             }
-         }
-         .frame(maxWidth: .infinity, maxHeight: .infinity)
--        .padding(.horizontal, NuvioTheme.layout.tvSafeHorizontal)
-+        .padding(.horizontal, dp(18))
-         .padding(.vertical, NuvioTheme.layout.tvSafeVertical)
-     }
+@@ -1548,6 +1548,7 @@ private struct StreamGroupSection: View {
+ private struct StreamRow: View {
+     @Environment(\.nuvioColors) private var colors
+     @Environment(AppSettings.self) private var settings
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     @FocusState private var rowFocused: Bool
  
-@@ -916,15 +918,7 @@ struct StreamsView: View {
-     private var sourcePickerSurface: some View {
-         let shape = RoundedRectangle(cornerRadius: NuvioTheme.radii.xl, style: .continuous)
-         return ZStack {
--            shape.fill(.ultraThinMaterial)
--            shape.fill(colors.background.opacity(0.58))
--            shape.fill(
--                LinearGradient(
--                    colors: [colors.glassPanelTop.opacity(0.34), colors.glassPanelBottom.opacity(0.16)],
--                    startPoint: .topLeading,
--                    endPoint: .bottomTrailing
--                )
--            )
-+            shape.fill(colors.backgroundElevated.opacity(0.97))
+     let stream: Stream
+@@ -1668,18 +1669,18 @@ private struct StreamRow: View {
+         .focusEffectDisabled()
+         .background {
+             RoundedRectangle(cornerRadius: NuvioTheme.radii.lg, style: .continuous)
+-                .fill(rowFocused ? colors.focusBackground.opacity(0.96) : colors.backgroundCard.opacity(0.78))
++                .fill(rowFocused ? colors.focusBackground : colors.backgroundCard)
          }
-     }
- 
+         .overlay {
+             RoundedRectangle(cornerRadius: NuvioTheme.radii.lg, style: .continuous)
+                 .strokeBorder(
+-                    rowFocused ? colors.focusRing : .white.opacity(0.10),
++                    rowFocused ? colors.focusRing : colors.borderMuted,
+                     lineWidth: rowFocused ? NuvioTheme.strokes.focus : NuvioTheme.strokes.hairline
+                 )
+         }
+-        .scaleEffect(rowFocused ? 1.012 : 1)
++        .scaleEffect(!reduceMotion && rowFocused ? 1.012 : 1)
+         .shadow(color: .black.opacity(rowFocused ? 0.42 : 0.12), radius: rowFocused ? dp(14) : dp(4), y: dp(5))
+-        .animation(NuvioMotion.focusTween, value: rowFocused)
++        .animation(reduceMotion ? nil : NuvioMotion.focusTween, value: rowFocused)
+         .focusable(isPlayable)
+         .focused($rowFocused)
+         .onTapGesture {
 diff --git a/UITests/SidebarNavigationUITests.swift b/UITests/SidebarNavigationUITests.swift
-index 9f8c891..7cdcfde 100644
+index 9f8c891..8bb7124 100644
 --- a/UITests/SidebarNavigationUITests.swift
 +++ b/UITests/SidebarNavigationUITests.swift
-@@ -10,11 +10,14 @@ final class SidebarNavigationUITests: XCTestCase {
-         continueAfterFailure = false
-     }
- 
--    private func launch(tab: String = "settings", modern: Bool, hidden: Bool = false) {
-+    private func launch(tab: String = "settings", modern: Bool, hidden: Bool = false, legacy: Bool? = nil) {
-         app = XCUIApplication()
-         app.launchArguments = [
-             "-nuvioUITesting", "-startTab", tab, "-nuvioLibraryHarness",
-             "-settingsSection", "layout",
-+            "-nuvio.cinematic.useLegacySidebar", (legacy ?? (!modern || hidden)) ? "YES" : "NO",
-+            "-nuvio.cinematic.useSavedHomeLayout", "NO",
-+            "-nuvio.cinematic.autoHideNavigation", "YES",
-             "-nuvioSetting", "layout.modern_sidebar_enabled=\(modern)",
-             "-nuvioSetting", "layout.sidebar_hidden=\(hidden)",
-             "-nuvioSetting", "app.settings_ui_style=RAIL"
-@@ -92,9 +95,42 @@ final class SidebarNavigationUITests: XCTestCase {
-         verifySettingsNavigation()
-     }
- 
--    func testModernSidebarHandsFocusToSettings() {
--        launch(modern: true)
--        verifySettingsNavigation()
-+    func testTopNavigationHandsFocusToSettings() {
-+        // Old saved/synced sidebar preferences must not suppress the redesigned shell.
-+        launch(modern: false, hidden: true, legacy: false)
-+        XCTAssertTrue(app.buttons["settings.section.appearance"].waitForExistence(timeout: 30))
-+        XCTAssertTrue(app.buttons["settings.section.appearance"].isEnabled)
-+        for _ in 0..<12 {
-+            if focusedSidebarButton.exists { break }
+@@ -52,20 +52,20 @@ final class SidebarNavigationUITests: XCTestCase {
+         // Find the actual navigation rail; it may already be focused at launch.
+         for _ in 0..<8 {
+             if focusedSidebarButton.exists { break }
+-            press(.left)
 +            press(.up)
-+        }
-+        XCTAssertTrue(focusedSidebarButton.exists, "Up should reach the fixed top navigation")
-+
-+        for _ in 0..<8 {
-+            if focusedSidebarButton.identifier == "sidebar.tab.settings" { break }
+         }
+-        XCTAssertTrue(focusedSidebarButton.exists, "Left should reach the navigation sidebar")
++        XCTAssertTrue(focusedSidebarButton.exists, "Up should reach the navigation menu")
+ 
+         // Choose Settings from the sidebar, even if it is already the selected tab.
+         for _ in 0..<8 {
+             if focusedSidebarButton.identifier == "sidebar.tab.settings" { break }
+-            press(.down)
 +            press(.right)
-+        }
-+        if focusedSidebarButton.identifier != "sidebar.tab.settings" {
-+            for _ in 0..<8 {
-+                if focusedSidebarButton.identifier == "sidebar.tab.settings" { break }
-+                press(.left)
-+            }
-+        }
-+        XCTAssertEqual(focusedSidebarButton.identifier, "sidebar.tab.settings")
-+        press(.select)
-+        if focusedSidebarButton.exists { press(.down) }
-+        XCTAssertTrue(focusedButton.exists)
-+        XCTAssertFalse(focusedSidebarButton.exists, "Content must accept focus")
-+        // The menu is visually hidden in content, but its focus targets must remain
-+        // reachable. Returning Up must reveal a real button, not an invisible trap.
-+        for _ in 0..<12 {
-+            if focusedSidebarButton.exists { break }
-+            press(.up)
-+        }
-+        XCTAssertTrue(focusedSidebarButton.exists, "Up must return to the auto-hidden top navigation")
-+        press(.down)
-+        XCTAssertTrue(focusedButton.exists)
-+        XCTAssertFalse(focusedSidebarButton.exists, "Down must return to content after revealing the menu")
-     }
+         }
+         XCTAssertEqual(focusedSidebarButton.identifier, "sidebar.tab.settings")
+         press(.select)
  
-     func testHiddenSidebarHandsFocusToSettings() {
-@@ -102,22 +138,13 @@ final class SidebarNavigationUITests: XCTestCase {
+-        // Selecting a tab must hand focus back, or allow the next Right to enter content.
+-        if focusedSidebarButton.exists || !focusedButton.exists { press(.right) }
++        // Selecting a tab must hand focus back, or allow the next Down to enter content.
++        if focusedSidebarButton.exists || !focusedButton.exists { press(.down) }
+         XCTAssertTrue(focusedButton.exists)
+         XCTAssertFalse(focusedSidebarButton.exists, "Focus must leave the sidebar")
+ 
+@@ -102,17 +102,17 @@ final class SidebarNavigationUITests: XCTestCase {
          verifySettingsNavigation()
      }
  
 -    func testRightDismissesModernSidebarWithoutSelectingAnotherTab() {
--        launch(modern: true)
--        XCTAssertTrue(app.buttons["settings.section.appearance"].waitForExistence(timeout: 30))
--        for _ in 0..<8 {
--            if focusedSidebarButton.exists { break }
++    func testDownDismissesModernMenuWithoutSelectingAnotherTab() {
+         launch(modern: true)
+         XCTAssertTrue(app.buttons["settings.section.appearance"].waitForExistence(timeout: 30))
+         for _ in 0..<8 {
+             if focusedSidebarButton.exists { break }
 -            press(.left)
--        }
--        XCTAssertTrue(focusedSidebarButton.exists)
++            press(.up)
+         }
+         XCTAssertTrue(focusedSidebarButton.exists)
 -        press(.right)
--        XCTAssertTrue(focusedButton.exists)
++        press(.down)
+         XCTAssertTrue(focusedButton.exists)
 -        XCTAssertFalse(focusedSidebarButton.exists, "Right should close the overlay and focus content")
--        let initial = focusedButton.identifier
--        press(.down)
--        XCTAssertTrue(focusedButton.exists)
--        XCTAssertFalse(focusedSidebarButton.exists)
--        XCTAssertNotEqual(focusedButton.identifier, initial, "Content must remain navigable after closing")
-+    func testTopNavigationDoesNotDisableHomeCards() {
-+        launch(tab: "home", modern: false, hidden: true, legacy: false)
-+        let resume = app.buttons["card.continue.harness-resume"]
-+        XCTAssertTrue(resume.waitForExistence(timeout: 45))
-+        XCTAssertTrue(resume.isEnabled)
-+        XCTAssertTrue(app.buttons["sidebar.tab.home"].isEnabled)
-+        XCTAssertTrue(app.buttons["sidebar.tab.settings"].isEnabled)
-     }
++        XCTAssertFalse(focusedSidebarButton.exists, "Down should close the overlay and focus content")
+         let initial = focusedButton.identifier
+         press(.down)
+         XCTAssertTrue(focusedButton.exists)
+@@ -128,7 +128,7 @@ final class SidebarNavigationUITests: XCTestCase {
  
-     func testClassicSidebarDoesNotDisableHomeCards() {
+         for _ in 0..<8 {
+             if resume.hasFocus { break }
+-            press(focusedSidebarButton.exists ? .right : .down)
++            press(.down)
+         }
+         XCTAssertTrue(resume.hasFocus, "The resume card must accept remote focus")
+ 
 diff --git a/project.yml b/project.yml
-index 50437b4..7baeb91 100644
+index 50437b4..b3d2011 100644
 --- a/project.yml
 +++ b/project.yml
-@@ -156,8 +156,8 @@ targets:
+@@ -155,8 +155,8 @@ targets:
+         CODE_SIGN_ENTITLEMENTS: Sources/App/Nuvio.entitlements
          PRODUCT_NAME: Nuvio
          INFOPLIST_KEY_CFBundleDisplayName: Nuvio
-         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+-        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
 -        MARKETING_VERSION: "1.0.89"
--        CURRENT_PROJECT_VERSION: "91"
++        INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
 +        MARKETING_VERSION: "1.0.90"
-+        CURRENT_PROJECT_VERSION: "92"
+         CURRENT_PROJECT_VERSION: "91"
          TARGETED_DEVICE_FAMILY: "3"
          # MoltenVK and shaderc inside the mpv stack are C++, so the C++ runtime and the system
-         # libraries they call into have to be linked explicitly.
-@@ -211,8 +211,8 @@ targets:
+@@ -176,7 +176,7 @@ targets:
+         # and CURRENT_PROJECT_VERSION are the one place a version is now written.
+         CFBundleShortVersionString: "$(MARKETING_VERSION)"
+         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+-        UIUserInterfaceStyle: Dark
++        UIUserInterfaceStyle: Automatic
+         NSAppTransportSecurity:
+           NSAllowsArbitraryLoads: true
+         UIAppFonts:
+@@ -211,7 +211,7 @@ targets:
          PRODUCT_BUNDLE_IDENTIFIER: com.nuvio.tvos.topshelf
          PRODUCT_NAME: NuvioTopShelf
          CODE_SIGN_ENTITLEMENTS: TopShelf/NuvioTopShelf.entitlements
 -        MARKETING_VERSION: "1.0.89"
--        CURRENT_PROJECT_VERSION: "91"
 +        MARKETING_VERSION: "1.0.90"
-+        CURRENT_PROJECT_VERSION: "92"
+         CURRENT_PROJECT_VERSION: "91"
          GENERATE_INFOPLIST_FILE: YES
      info:
-       path: TopShelf/Info.plist
